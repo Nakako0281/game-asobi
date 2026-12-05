@@ -1,5 +1,5 @@
 // セーブ（この端末のブラウザだけに残る。使えない環境ではセーブなしで動く）
-import { SAVE_VERSION, State } from './logic';
+import { State, migrate } from './logic';
 
 const KEY = 'horita-ana-m0';
 
@@ -7,8 +7,8 @@ export function load(): State | null {
   try {
     const raw = localStorage.getItem(KEY);
     if (!raw) return null;
-    const s = JSON.parse(raw) as State;
-    if (s.v !== SAVE_VERSION) return null;
+    const s = migrate(JSON.parse(raw));
+    if (!s) return null;
     s.events = [];
     return s;
   } catch {

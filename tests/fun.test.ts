@@ -1,7 +1,9 @@
 // 面白さの回帰テスト：docs/01_research.md §3 のタイミング目標を、自動プレイBotで確かめる。
 // バランスを変えてここが落ちたら、体験のテンポが崩れているということ。
 import { describe, expect, it } from 'vitest';
-import { NORMAL_PRESS, PLAYER_PRESS, dugGrowth, firstTryWin, itemsPerMin, meanBuyInterval, pochiShare, runBot } from '../tools/bot';
+import type { GiftId } from '../src/balance';
+import { zukanCount } from '../src/logic';
+import { NORMAL_PRESS, PLAYER_PRESS, dugGrowth, firstTryWin, itemsPerMin, meanBuyInterval, pochiShare, runBot, runCampaign } from '../tools/bot';
 
 // ふつうのプレイヤー：画面を押している時間が半分くらい
 // 出土品の中身や光る何かは運で決まるので、乱数を変えた3人の「まん中の値」で判定する（1人だけだと運でぶれる）
@@ -109,11 +111,65 @@ describe('プレイヤー層（ほぼ放置〜ずっと長押し）', () => {
     expect(idle.strata[1]).toBeDefined();
   });
 
-  it('押すと速いが、押さなくても半分以上の速さで進む（M0クリアまでの時間）', () => {
-    const always = runBot({ press: 1, duration: 3600 });
-    const never = runBot({ press: 0, duration: 3600 });
-    expect(always.clearT).not.toBeNull();
-    expect(never.clearT).not.toBeNull();
-    expect(always.clearT! / never.clearT!).toBeGreaterThanOrEqual(0.5);
+  it('押すと速いが、押さなくても半分以上の速さで進む（M0クリアまでの時間。差し入れの運があるので3人のまん中）', () => {
+    const ratio = [1, 2, 3]
+      .map((seed) => {
+        const always = runBot({ press: 1, duration: 3600, seed });
+        const never = runBot({ press: 0, duration: 3600, seed });
+        return (always.clearT ?? Infinity) / (never.clearT ?? Infinity);
+      })
+      .sort((x, y) => x - y)[1];
+    expect(ratio).toBeGreaterThanOrEqual(0.5);
+  });
+
+});
+
+// ---- M2：「もう1回」と「頭を使う」（2026-12-05 のプレイテストから）
+describe('M2：夏休みの自由研究（周回）と差し入れ（選ぶ）', () => {
+  const camp = [1, 2, 3].map((seed) => runCampaign({ press: NORMAL_PRESS, runs: 3, seed }));
+  const mid = (f: (c: (typeof camp)[0]) => number) => camp.map(f).sort((a, b) => a - b)[1];
+
+  it('1回の夏休みで、差し入れを3回選ぶ（岩盤を越えるたび）', () => {
+    for (const c of camp) expect(c[0].report.gifts.length).toBe(3);
+  });
+
+  it('1回目の自由研究で、はなまるが 25〜60（ノートを何段か書ける）', () => {
+    const p = mid((c) => c[0].points!.total);
+    expect(p).toBeGreaterThanOrEqual(25);
+    expect(p).toBeLessThanOrEqual(60);
+  });
+
+  it('2回目の夏休みは、1回目の 0.3〜0.65倍の時間で3つ目の岩盤を越える（2周目は2〜3倍速い）', () => {
+    const r = mid((c) => c[1].report.clearT! / c[0].report.clearT!);
+    expect(r).toBeGreaterThanOrEqual(0.3);
+    expect(r).toBeLessThanOrEqual(0.65);
+  });
+
+  it('3回目は2回目より遅くならない', () => {
+    expect(mid((c) => c[2].report.clearT!)).toBeLessThanOrEqual(mid((c) => c[1].report.clearT!) * 1.05);
+  });
+
+  it('図鑑は1回目で半分以上うまるが、全部はうまらない（次の夏の楽しみが残る）', () => {
+    const fr = mid((c) => {
+      const z = zukanCount(c[0].report.final.meta);
+      return z.found / z.total;
+    });
+    expect(fr).toBeGreaterThanOrEqual(0.5);
+    expect(fr).toBeLessThan(1);
+  });
+
+  // 選ぶ意味があること：出てきた3つの中から、自分の遊び方に合う物を選ぶと、合わない物を選ぶより速い
+  const by = (pref: GiftId[]) => (ids: GiftId[]) => [...ids].sort((a, b) => pref.indexOf(a) - pref.indexOf(b))[0];
+  const clearWith = (press: number, pref: GiftId[]) =>
+    [1, 2, 3, 4, 5].map((seed) => runBot({ press, duration: 3600, seed, stopAtClear: true, pickGift: by(pref) }).clearT ?? 3600).sort((a, b) => a - b)[2];
+  const presser: GiftId[] = ['mugicha', 'oyatsu', 'monosashi', 'mushimegane', 'gunte', 'katori', 'uchiwa', 'ouen'];
+  const idler: GiftId[] = ['ouen', 'oyatsu', 'monosashi', 'mushimegane', 'gunte', 'katori', 'uchiwa', 'mugicha'];
+
+  it('選ぶ意味がある：長押しする人は、合う差し入れを選ぶと、合わない物を選ぶより1割以上速い', () => {
+    expect(clearWith(0.9, presser)).toBeLessThanOrEqual(clearWith(0.9, [...presser].reverse()) * 0.9);
+  });
+
+  it('選ぶ意味がある：放っておく人も、合う差し入れを選ぶと、合わない物を選ぶより1割以上速い', () => {
+    expect(clearWith(0.1, idler)).toBeLessThanOrEqual(clearWith(0.1, [...idler].reverse()) * 0.9);
   });
 });

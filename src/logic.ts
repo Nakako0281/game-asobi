@@ -1,7 +1,12 @@
 // ゲームのルール本体。画面にも音にも依存しない（自動プレイBotからそのまま動かせる）
 import {
   BAL,
+  GIFT_IDS,
+  GiftId,
   LAST_BOSS_STRATUM,
+  NoteId,
+  depthPoints,
+  noteCost,
   UpgradeKind,
   bossHp,
   hardness,
@@ -39,7 +44,27 @@ export type GameEvent =
   | { t: 'shinyGone' }
   | { t: 'shinyGot'; kind: ShinyKind; value: number }
   | { t: 'feverEnd' }
-  | { t: 'clearM0' };
+  | { t: 'clearM0' }
+  | { t: 'offer'; ids: GiftId[] }
+  | { t: 'gift'; id: GiftId; n: number }
+  | { t: 'set'; k: number }
+  | { t: 'submit'; points: StudyPoints; runs: number };
+
+/** ずっと残るもの（夏休みをまたいで残る） */
+export interface Meta {
+  hanamaru: number; // 使えるはなまる
+  totalHanamaru: number; // これまでにもらった合計
+  note: Record<NoteId, number>; // 夏休みの計画ノートの段
+  zukan: Record<string, number>; // 図鑑（出土品の id → 見つけた数）
+  runs: number; // 自由研究を出した回数（いまは runs+1 回目の夏）
+  bestDepth: number;
+}
+
+export interface StudyPoints {
+  depth: number; // 深さの点
+  fresh: number; // 新発見の点
+  total: number;
+}
 
 export interface State {
   v: number; // セーブの版
@@ -75,15 +100,22 @@ export interface State {
   shinyTimer: number;
   shinyLife: number; // >0 のとき光る何かが出ている
   feverT: number;
-  found: Record<string, number>;
   swings: number;
+  meta: Meta;
+  gifts: Partial<Record<GiftId, number>>; // この夏休みにもらった差し入れ（重ねがけの数）
+  offer: GiftId[] | null; // 選んでいる最中の差し入れ（3つ）
+  runNew: number; // この夏休みの新発見の数
   savedAt: number; // セーブした時刻（ミリ秒）。留守の計算に使う
   events: GameEvent[];
 }
 
-export const SAVE_VERSION = 2;
+export const SAVE_VERSION = 3;
 
-export function newState(seed = 12345): State {
+export function newMeta(): Meta {
+  return { hanamaru: 0, totalHanamaru: 0, note: { arm: 0, lazy: 0, eye: 0, plan: 0 }, zukan: {}, runs: 0, bestDepth: 0 };
+}
+
+export function newState(seed = 12345, meta: Meta = newMeta()): State {
   const s: State = {
     v: SAVE_VERSION,
     t: 0,
@@ -100,7 +132,7 @@ export function newState(seed = 12345): State {
     bossTime: 0,
     bossTries: 0,
     side: 0,
-    toolLv: 1,
+    toolLv: 1 + BAL.note.plan.startTool * meta.note.plan,
     pochiLv: 0,
     satoLv: 0,
     freeToolUsed: false,
@@ -118,15 +150,103 @@ export function newState(seed = 12345): State {
     shinyTimer: BAL.shiny.intervalMin,
     shinyLife: 0,
     feverT: 0,
-    found: {},
     swings: 0,
     savedAt: 0,
+    meta,
+    gifts: {},
+    offer: null,
+    runNew: 0,
     events: [],
   };
   // 最初の出土品はすぐ近くに（進捗付与効果：始めてすぐ、何かが見えている）
   s.nextItems = [BAL.items.first];
   fillItems(s);
   return s;
+}
+
+/** 古いセーブ（M1）を今の形にする。読めなければ null */
+export function migrate(raw: Record<string, unknown>): State | null {
+  if (raw.v === SAVE_VERSION) return raw as unknown as State;
+  if (raw.v === 2) {
+    const meta = newMeta();
+    meta.zukan = (raw.found as Record<string, number>) ?? {};
+    meta.bestDepth = (raw.depth as number) ?? 0;
+    const s = { ...raw, v: SAVE_VERSION, meta, gifts: {}, offer: null, runNew: 0 } as unknown as State;
+    delete (s as unknown as Record<string, unknown>).found;
+    return s;
+  }
+  return null;
+}
+
+// ---- 差し入れ・ノート・図鑑の効き目をまとめる
+
+export interface Mods {
+  boost: number; // ふんばりの力
+  auto: number; // 押していないときの力
+  pochi: number;
+  itemValue: number;
+  rare: number; // めずらしい以上の出やすさ
+  soil: number; // 土代
+  toolCost: number;
+  bossTime: number; // 岩盤の制限時間に足す秒
+  shiny: number; // 光る何かの間隔
+  fever: number; // おにぎりの時間
+}
+
+// 効き目は、差し入れ・ノート・図鑑が変わったときだけ計算し直す（毎振り計算すると重い）
+const modsCache = new WeakMap<State, Mods>();
+function dirtyMods(s: State) {
+  modsCache.delete(s);
+}
+
+export function mods(s: State): Mods {
+  const hit = modsCache.get(s);
+  if (hit) return hit;
+  const m = calcMods(s);
+  modsCache.set(s, m);
+  return m;
+}
+
+function calcMods(s: State): Mods {
+  const g = (id: GiftId) => s.gifts[id] ?? 0;
+  const n = s.meta.note;
+  const G = BAL.gifts;
+  const N = BAL.note;
+  return {
+    boost: G.mugicha.boost ** g('mugicha') * N.arm.boost ** n.arm,
+    auto: G.ouen.auto ** g('ouen') * N.lazy.auto ** n.lazy,
+    pochi: G.oyatsu.pochi ** g('oyatsu') * N.lazy.pochi ** n.lazy,
+    itemValue: G.mushimegane.itemValue ** g('mushimegane') * N.eye.itemValue ** n.eye,
+    rare: G.mushimegane.rare ** g('mushimegane') * N.eye.rare ** n.eye,
+    soil: G.monosashi.soil ** g('monosashi') * N.plan.soil ** n.plan * BAL.zukan.setBonus ** completedSets(s.meta),
+    toolCost: G.gunte.toolCost ** g('gunte'),
+    bossTime: G.uchiwa.bossTime * g('uchiwa'),
+    shiny: G.katori.shiny ** g('katori'),
+    fever: G.katori.fever ** g('katori'),
+  };
+}
+
+/** 図鑑で、全部そろった地層の数 */
+export function completedSets(meta: Meta): number {
+  let n = 0;
+  for (let k = 0; k < STRATA.length; k++) if (isSetComplete(meta, k)) n++;
+  return n;
+}
+
+export function isSetComplete(meta: Meta, k: number): boolean {
+  const items = STRATA[k].items;
+  return items.length > 0 && items.every((it) => meta.zukan[it.id]);
+}
+
+export function zukanCount(meta: Meta): { found: number; total: number } {
+  let found = 0;
+  let total = 0;
+  for (const st of STRATA)
+    for (const it of st.items) {
+      total++;
+      if (meta.zukan[it.id]) found++;
+    }
+  return { found, total };
 }
 
 // ---- 乱数（mulberry32。状態をセーブに含めるので再現できる）
@@ -154,7 +274,7 @@ function fillItems(s: State) {
 }
 
 function earn(s: State, base: number) {
-  const v = base * satoMult(s.satoLv);
+  const v = base * satoMult(s.satoLv) * mods(s).soil;
   s.money += v;
   s.totalEarned += v;
   s.earnAcc += v;
@@ -246,6 +366,7 @@ function winBoss(s: State) {
   s.nextItems = [s.dug + 0.3];
   fillItems(s);
   emit(s, { t: 'stratum', k: s.stratum });
+  offerGifts(s);
   if (k === LAST_BOSS_STRATUM && !s.cleared) {
     s.cleared = true;
     emit(s, { t: 'clearM0' });
@@ -254,12 +375,14 @@ function winBoss(s: State) {
 
 function spawnItem(s: State, minRarity = 0) {
   const rs = BAL.items.rarities;
+  const m = mods(s);
+  const w = (i: number) => rs[i].weight * (i >= 1 ? m.rare : 1);
   let total = 0;
-  for (let i = minRarity; i < rs.length; i++) total += rs[i].weight;
+  for (let i = minRarity; i < rs.length; i++) total += w(i);
   let r = rand(s) * total;
   let rarity = minRarity;
   for (let i = minRarity; i < rs.length; i++) {
-    r -= rs[i].weight;
+    r -= w(i);
     if (r <= 0) {
       rarity = i;
       break;
@@ -275,17 +398,23 @@ function spawnItem(s: State, minRarity = 0) {
   const item = pool[Math.floor(rand(s) * pool.length)];
   const jitter = 1 + BAL.items.jitter * (rand(s) * 2 - 1);
   const base = moneyPerMeter(s.depth, Math.min(s.stratum, BAL.strata.length - 1)) * itemSpacingMean(k) * satoMult(s.satoLv);
-  const value = earnFlat(s, base * rs[rarity].value * jitter);
-  const first = !s.found[item.id];
-  s.found[item.id] = (s.found[item.id] ?? 0) + 1;
+  const value = earnFlat(s, base * rs[rarity].value * jitter * m.itemValue);
+  const first = !s.meta.zukan[item.id];
+  s.meta.zukan[item.id] = (s.meta.zukan[item.id] ?? 0) + 1;
+  if (first) {
+    s.runNew++;
+    dirtyMods(s);
+  }
   emit(s, { t: 'item', id: item.id, name: item.name, rarity, value, note: item.note, first });
+  if (first && isSetComplete(s.meta, k)) emit(s, { t: 'set', k });
 }
 
 function swing(s: State, boost: boolean) {
   s.swings++;
   s.lastSwing = s.t;
   emit(s, { t: 'swing', boost });
-  applyPower(s, toolPower(s.toolLv), 'hero');
+  const m = mods(s);
+  applyPower(s, toolPower(s.toolLv) * (boost ? m.boost : m.auto), 'hero');
 }
 
 // ---- 公開する操作
@@ -324,7 +453,8 @@ export function isUnlocked(s: State, kind: UpgradeKind): boolean {
 
 export function costOf(s: State, kind: UpgradeKind): number {
   if (kind === 'tool' && !s.freeToolUsed) return 0;
-  return upgradeCost(kind, levelOf(s, kind));
+  const c = upgradeCost(kind, levelOf(s, kind));
+  return kind === 'tool' ? c * mods(s).toolCost : c;
 }
 
 export function canBuy(s: State, kind: UpgradeKind): boolean {
@@ -378,14 +508,75 @@ export function collectShiny(s: State): ShinyKind | null {
     const floor = moneyPerMeter(s.depth, k) * itemSpacingMean(k) * satoMult(s.satoLv) * 5;
     value = earnFlat(s, Math.max(s.income * BAL.shiny.moneySecs, floor));
   } else if (kind === 'fever') {
-    s.feverT = BAL.shiny.feverTime;
-    value = BAL.shiny.feverTime;
+    s.feverT = BAL.shiny.feverTime * mods(s).fever;
+    value = s.feverT;
   } else {
     s.mapItems += BAL.shiny.mapItems;
     value = BAL.shiny.mapItems;
   }
   emit(s, { t: 'shinyGot', kind, value });
   return kind;
+}
+
+// ---- 差し入れ（3つから1つ選ぶ）
+
+function offerGifts(s: State) {
+  const pool = [...GIFT_IDS];
+  const ids: GiftId[] = [];
+  while (ids.length < BAL.gifts.offer && pool.length) ids.push(pool.splice(Math.floor(rand(s) * pool.length), 1)[0]);
+  s.offer = ids;
+  emit(s, { t: 'offer', ids });
+}
+
+export function pickGift(s: State, id: GiftId): boolean {
+  if (!s.offer || !s.offer.includes(id)) return false;
+  s.offer = null;
+  s.gifts[id] = (s.gifts[id] ?? 0) + 1;
+  dirtyMods(s);
+  emit(s, { t: 'gift', id, n: s.gifts[id]! });
+  return true;
+}
+
+// ---- 夏休みの自由研究（周回）
+
+export function canSubmit(s: State): boolean {
+  return s.stratum >= BAL.study.unlockStratum;
+}
+
+/** いま出したら、はなまるがいくつもらえるか */
+export function studyPoints(s: State): StudyPoints {
+  const depth = depthPoints(s.depth);
+  const fresh = s.runNew * BAL.study.perNew;
+  return { depth, fresh, total: depth + fresh };
+}
+
+/** 自由研究を出す。はなまるをもらって、穴は埋め戻され、次の夏休みが始まる */
+export function submit(s: State): StudyPoints | null {
+  if (!canSubmit(s)) return null;
+  const pts = studyPoints(s);
+  const meta = s.meta;
+  meta.hanamaru += pts.total;
+  meta.totalHanamaru += pts.total;
+  meta.runs++;
+  meta.bestDepth = Math.max(meta.bestDepth, s.depth);
+  const next = newState(s.seed, meta);
+  next.savedAt = s.savedAt;
+  Object.assign(s, next);
+  dirtyMods(s);
+  emit(s, { t: 'submit', points: pts, runs: meta.runs });
+  return pts;
+}
+
+/** 計画ノートを1段上げる（はなまるを使う）。夏休みのはじめ（1秒未満）なら、段取りの道具Lvもすぐ反映する */
+export function buyNote(s: State, id: NoteId): boolean {
+  const lv = s.meta.note[id];
+  const cost = noteCost(lv);
+  if (s.meta.hanamaru < cost) return false;
+  s.meta.hanamaru -= cost;
+  s.meta.note[id] = lv + 1;
+  dirtyMods(s);
+  if (id === 'plan' && s.t < 1) s.toolLv += BAL.note.plan.startTool;
+  return true;
 }
 
 /** 時間を dt 秒すすめる */
@@ -412,7 +603,7 @@ export function step(s: State, dt: number) {
         s.bossMax = bossHp(s.stratum);
         s.bossHp = s.bossMax;
       }
-      s.bossTime = BAL.boss.time;
+      s.bossTime = BAL.boss.time + mods(s).bossTime;
       s.bossTries++;
       emit(s, { t: 'bossStart', k: s.stratum });
     }
@@ -432,7 +623,7 @@ export function step(s: State, dt: number) {
   }
 
   // ポチ
-  if (s.pochiLv > 0) applyPower(s, pochiDps(s.pochiLv) * dt, 'pochi');
+  if (s.pochiLv > 0) applyPower(s, pochiDps(s.pochiLv) * mods(s).pochi * dt, 'pochi');
 
   // フィーバー（おにぎり）
   if (s.feverT > 0) {
@@ -448,7 +639,7 @@ export function step(s: State, dt: number) {
     s.shinyTimer -= dt;
     if (s.shinyTimer <= 0) {
       s.shinyLife = BAL.shiny.life;
-      s.shinyTimer = BAL.shiny.intervalMin + rand(s) * (BAL.shiny.intervalMax - BAL.shiny.intervalMin);
+      s.shinyTimer = (BAL.shiny.intervalMin + rand(s) * (BAL.shiny.intervalMax - BAL.shiny.intervalMin)) * mods(s).shiny;
       emit(s, { t: 'shiny' });
     }
   }
@@ -496,18 +687,19 @@ export function simulateAway(s: State, secs: number): AwayResult | null {
 /** いまの掘る速さ（m/秒）。boost=true で「押しているとき」 */
 export function digSpeed(s: State, boost = s.pressing): number {
   const h = hardness(s.depth, s.stratum);
-  const rate = boost ? BAL.dig.boostSwing : BAL.dig.autoSwing;
-  return ((rate * toolPower(s.toolLv) + pochiDps(s.pochiLv)) * feverMult(s)) / h;
+  const m = mods(s);
+  const swing = boost ? BAL.dig.boostSwing * m.boost : BAL.dig.autoSwing * m.auto;
+  return ((swing * toolPower(s.toolLv) + pochiDps(s.pochiLv) * m.pochi) * feverMult(s)) / h;
 }
 
 /** 1振りで進む深さ（表示用） */
 export function metersPerSwing(s: State): number {
-  return toolPower(s.toolLv) / hardness(s.depth, s.stratum);
+  return (toolPower(s.toolLv) * mods(s).auto) / hardness(s.depth, s.stratum);
 }
 
 /** ポチが毎秒進む深さ（表示用） */
 export function metersPerSecPochi(s: State, lv = s.pochiLv): number {
-  return pochiDps(lv) / hardness(s.depth, s.stratum);
+  return (pochiDps(lv) * mods(s).pochi) / hardness(s.depth, s.stratum);
 }
 
 /** 自動プレイBotなどで、溜まったできごとを取り出す */

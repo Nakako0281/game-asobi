@@ -1,14 +1,23 @@
 // 画面・入力・演出。ルールは logic.ts、数値は balance.ts にある
-import { BAL, UpgradeKind, pochiTier, satoMult, toolTier } from './balance';
+import { BAL, GIFT_IDS, NOTE_IDS, UpgradeKind, nextPointDepth, noteCost, pochiTier, satoMult, toolTier } from './balance';
 import { Sfx } from './audio';
 import { GIFTS, POCHI_NAMES, RARITY_COLORS, RARITY_NAMES, STRATA, TOOL_NAMES } from './data/strata';
 import { NEWS, NEWS_POCHI, POCHI_TIER_LINES, SATO, TIER_LINES, TOSHIKO } from './data/lines';
-import { clock, meters, num, smallMeters, yen } from './format';
+import { GIFT_INFO, GIFT_PROMPT, NOTE_INFO, STUDY } from './data/study';
+import { clock, meters, smallMeters, yen } from './format';
 import {
   AwayResult,
   GameEvent,
   State,
+  StudyPoints,
   buy,
+  buyNote,
+  canSubmit,
+  isSetComplete,
+  mods,
+  pickGift,
+  studyPoints,
+  submit,
   canBuy,
   challenge,
   collectShiny,
@@ -22,6 +31,7 @@ import {
   press,
   simulateAway,
   step,
+  zukanCount,
 } from './logic';
 import { C, drawBoss, drawGift, drawHorita, drawPochi, drawSato, drawTool, drawToshiko } from './render/chars';
 import { INK, Pen, paperPattern } from './render/pen';
@@ -118,6 +128,10 @@ export class Game {
   private saveT = 0;
   private sideSaid = false;
   private rowFlash: Partial<Record<UpgradeKind, number>> = {};
+  // M2：図鑑・自由研究・ノート・差し入れの画面
+  private modal: null | 'gift' | 'zukan' | 'submit' | 'note' = null;
+  private giftDelay = 0;
+  private lastSubmit: { points: StudyPoints; comment: string; runs: number } | null = null;
 
   constructor(private cv: HTMLCanvasElement) {
     this.ctx = cv.getContext('2d')!;
@@ -175,12 +189,13 @@ export class Game {
   private get L() {
     const H = this.H;
     const rowH = 60;
-    const panelH = rowH * 3 + 6 * 2 + 14;
+    const stripH = 34;
+    const panelH = stripH + 6 + rowH * 3 + 6 * 2 + 14;
     const sceneY = 98;
     const panelY = H - panelH;
     const sceneH = panelY - 6 - sceneY;
     const heroY = sceneY + Math.round(sceneH * 0.6);
-    return { H, rowH, panelY, sceneY, sceneH, sceneB: sceneY + sceneH, heroX: 188, heroY };
+    return { H, rowH, stripH, panelY, sceneY, sceneH, sceneB: sceneY + sceneH, heroX: 188, heroY };
   }
 
   // ---------------------------------------------------------------- 入力
@@ -198,7 +213,7 @@ export class Game {
         return;
       }
     }
-    if (this.screen !== 'play' || this.menu || this.endCard) return;
+    if (this.screen !== 'play' || this.menu || this.endCard || this.modal || this.away) return;
     const L = this.L;
     if (y >= L.sceneY && y <= L.sceneB) {
       // 押している間は「ふんばり」（速く掘る）
@@ -258,6 +273,8 @@ export class Game {
     this.news.x -= dt * 48;
     if (this.news.x < -this.news.w - 20) this.nextNews();
     if (this.screen !== 'play') return;
+    // 計画ノートを開いているあいだは、夏休みは始まっていない（時間を止める）
+    if (this.modal === 'note') return;
 
     // ルールを進める（細かく刻む）
     let left = dt;
@@ -269,6 +286,14 @@ export class Game {
     for (const e of this.s.events) this.onEvent(e);
     this.s.events = [];
     this.sfx.setDepth(this.s.depth);
+
+    // 差し入れ：岩盤の演出が終わってから、3つから選んでもらう
+    this.giftDelay -= dt;
+    if (this.s.offer && !this.modal && this.giftDelay <= 0 && !this.endCard && !this.away) {
+      this.modal = 'gift';
+      this.release();
+      this.say('toshiko', GIFT_PROMPT, true);
+    }
 
     this.director(dt);
     this.saveT += dt;
@@ -482,9 +507,9 @@ export class Game {
         this.sfx.bossIntro();
         this.shake = 1;
         if (s.bossTries === 0) {
-          this.banners.unshift({ title: 'なにか かたいものに 当たった！', sub: `${b.name}（30秒で 掘りぬけ）`, col: '#d9534a' });
+          this.banners.unshift({ title: 'なにか かたいものに 当たった！', sub: `${b.name}（${BAL.boss.time + mods(s).bossTime}秒で 掘りぬけ）`, col: '#d9534a' });
           this.say('toshiko', b.intro, true);
-        } else this.banners.unshift({ title: `${b.name}に もう一回！`, sub: '30秒で 掘りぬけ', col: '#d9534a' });
+        } else this.banners.unshift({ title: `${b.name}に もう一回！`, sub: `${BAL.boss.time + mods(s).bossTime}秒で 掘りぬけ`, col: '#d9534a' });
         break;
       }
       case 'bossHit':
@@ -526,6 +551,36 @@ export class Game {
         this.say('toshiko', TOSHIKO.clear);
         setTimeout(() => (this.endCard = true), 3500);
         break;
+      case 'offer':
+        this.giftDelay = 2.6;
+        break;
+      case 'gift': {
+        const g = GIFT_INFO[e.id];
+        this.sfx.tier();
+        this.banners.unshift({ title: `差し入れ：${g.name}${e.n > 1 ? ` ×${e.n}` : ''}`, sub: g.effect(), col: '#7a9a5a' });
+        this.say('toshiko', g.line, true);
+        break;
+      }
+      case 'set': {
+        this.sfx.win();
+        this.shake = 1;
+        this.banners.unshift({ title: `図鑑：${STRATA[e.k].name}が そろった！`, sub: `土代 ×${BAL.zukan.setBonus}（ずっと）`, col: '#4f86c6' });
+        this.say('toshiko', STUDY.setDone, true);
+        break;
+      }
+      case 'submit':
+        this.sfx.win();
+        this.lastSubmit = { points: e.points, comment: pick(STUDY.teacher).replace('{depth}', meters(this.s.meta.bestDepth)), runs: e.runs };
+        this.particles = [];
+        this.popups = [];
+        this.cards = [];
+        this.card = null;
+        this.banners = [];
+        this.banner = null;
+        this.talk = null;
+        this.talkQueue = [];
+        this.modal = 'note';
+        break;
     }
   }
 
@@ -556,6 +611,10 @@ export class Game {
       this.drawPanel();
       if (this.endCard) this.drawEndCard();
       if (this.away) this.drawAwayCard();
+      if (this.modal === 'gift') this.drawGiftModal();
+      if (this.modal === 'zukan') this.drawZukanModal();
+      if (this.modal === 'submit') this.drawSubmitModal();
+      if (this.modal === 'note') this.drawNoteModal();
       if (this.menu) this.drawMenu();
     }
     if (this.paper) {
@@ -636,7 +695,8 @@ export class Game {
     this.button(W / 2 - 110, by, 220, 58, this.hasSave ? 'つづきから' : 'はじめる', () => this.startPlay(), AMBER, 22);
     if (this.hasSave)
       this.button(W / 2 - 100, by + 76, 200, 40, this.time < this.confirmReset ? 'もう一回押すと 消えます' : 'はじめから', () => this.reset(), '#e6dccb', 14);
-    this.text('M0 試作版　・　音が出ます', W / 2, H - 24, 12, '#f4e6d0', 'center');
+    if (this.s.meta.runs > 0) this.text(`${this.s.meta.runs + 1}回目の夏休み　はなまる ${this.s.meta.totalHanamaru}`, W / 2, by - 22, 14, '#fff8e8', 'center', 'rgba(40,24,14,0.6)');
+    this.text('M2 試作版　・　音が出ます', W / 2, H - 24, 12, '#f4e6d0', 'center');
   }
 
   private reset() {
@@ -901,7 +961,7 @@ export class Game {
       if (fr > 0) p.rect(24, y + 22, (W - 48) * fr, 14, { fill: '#d9534a', lw: 2 }, 6);
       this.text(b.hpLabel, 30, y + 29, 10, '#fff');
       // 時間バー
-      const tf = Math.max(0, s.bossTime / BAL.boss.time);
+      const tf = Math.max(0, s.bossTime / (BAL.boss.time + mods(s).bossTime));
       this.ctx.fillStyle = 'rgba(59,42,32,0.5)';
       this.ctx.fillRect(24, y + 40, (W - 48) * tf, 3);
     } else if (s.phase === 'side' && STRATA[s.stratum].boss) {
@@ -914,6 +974,11 @@ export class Game {
       this.text('堀田さんは 勝手に掘ります', W / 2, L.heroY + 40, 15, '#fff8e8', 'center', 'rgba(40,24,14,0.7)');
       this.text('長押しで ふんばる（速く掘る）', W / 2, L.heroY + 66, 19, '#fff8e8', 'center', 'rgba(40,24,14,0.7)');
       this.ctx.globalAlpha = 1;
+    }
+    // いま効いている差し入れ（自分で選んだ作戦が見えるように）
+    const gifts = GIFT_IDS.filter((id) => s.gifts[id]).map((id) => `${GIFT_INFO[id].name}${s.gifts[id]! > 1 ? '×' + s.gifts[id] : ''}`);
+    if (gifts.length && s.phase === 'dig' && !this.card && s.feverT <= 0 && this.pressed) {
+      this.text(`差し入れ：${gifts.join('・')}`, 14, L.sceneB - 14, 11, '#fff8e8', 'left', 'rgba(40,24,14,0.6)');
     }
     if (s.feverT > 0 && !this.card) {
       this.text(`おにぎりパワー ×${BAL.shiny.feverMult}　のこり${Math.ceil(s.feverT)}秒`, W / 2, L.sceneB - 16, 15, '#fff8e8', 'center', '#c0563a');
@@ -943,7 +1008,8 @@ export class Game {
       }
       p.rect(20, cy, cw, ch, { fill: '#fffaf0', lw: 3 }, 12);
       p.rect(20, cy, 12, ch, { fill: rc, lw: 3 }, 6);
-      this.text(`出土！ ${RARITY_NAMES[ev.rarity]}${ev.first ? '　NEW' : ''}`, 44, cy + 16, 12, rc);
+      this.text(`出土！ ${RARITY_NAMES[ev.rarity]}`, 44, cy + 16, 12, rc);
+      if (ev.first) this.text(STUDY.newFind, cw + 8, cy + 16, 12, '#d9534a', 'right');
       this.text(ev.name, 44, cy + 38, 20, INK);
       this.text('+' + yen(ev.value), cw + 8, cy + 38, 16, '#b07a2a', 'right');
       const lines = this.wrap(ev.note, 12, cw - 40);
@@ -1077,8 +1143,10 @@ export class Game {
     c.fillStyle = '#efe0c2';
     c.fillRect(0, L.panelY - 4, W, L.H - L.panelY + 4);
     p.line(0, L.panelY - 4, W, L.panelY - 4, { lw: 3 });
+    this.drawStrip(8, L.panelY + 4, W - 16, L.stripH);
+    const top = L.panelY + 4 + L.stripH + 6;
     const kinds: UpgradeKind[] = ['tool', 'pochi', 'sato'];
-    kinds.forEach((k, i) => this.drawRow(k, 8, L.panelY + 6 + i * (L.rowH + 6), W - 16, L.rowH));
+    kinds.forEach((k, i) => this.drawRow(k, 8, top + i * (L.rowH + 6), W - 16, L.rowH));
   }
 
   private drawRow(kind: UpgradeKind, x: number, y: number, w: number, h: number) {
@@ -1107,6 +1175,9 @@ export class Game {
       drawTool(p, t, ix - 14, iy + 6, t >= 5 ? 0.45 : 0.6);
       title = `道具：${toolName(t)}`;
       sub = `1振りで ${smallMeters(metersPerSwing(s))}`;
+      // ゴール勾配：次の道具が近いときは「あと何Lv」を見せる
+      const rest = BAL.tool.tierEvery - (lv % BAL.tool.tierEvery);
+      if (rest <= 3) sub = `あと${rest}Lvで ${toolName(t + 1)}（力×${fmtMult(BAL.tool.tierMult)}）`;
     } else if (kind === 'pochi') {
       const c = this.ctx;
       c.save();
@@ -1116,6 +1187,8 @@ export class Game {
       c.restore();
       title = lv === 0 ? 'ポチ（見てるだけ）' : pochiName(pochiTier(lv));
       sub = lv === 0 ? 'いっしょに掘ってもらう' : `毎秒 ${smallMeters(metersPerSecPochi(s))}`;
+      const rest = BAL.pochi.tierEvery - (lv % BAL.pochi.tierEvery);
+      if (lv > 0 && rest <= 3) sub = `あと${rest}Lvで ${pochiName(pochiTier(lv) + 1)}`;
     } else {
       drawGift(p, ix, iy + 2);
       title = '佐藤さんに 手みやげ';
@@ -1151,7 +1224,7 @@ export class Game {
     return this.ctx.measureText(str).width;
   }
 
-  // ---- M0 の終わり
+  // ---- 3つ目の岩盤を越えたとき（自由研究を出すか、もっと掘るか）
   private drawEndCard() {
     const s = this.s;
     const p = this.pen;
@@ -1159,25 +1232,227 @@ export class Game {
     c.fillStyle = 'rgba(40,24,14,0.55)';
     c.fillRect(0, 0, W, this.H);
     this.btns.push({ x: 0, y: 0, w: W, h: this.H, fn: () => {} });
-    const y = this.H * 0.18;
-    p.rect(24, y, W - 48, 360, { fill: PAPER, lw: 3 }, 16);
-    this.text('M0 ここまで！', W / 2, y + 40, 28, INK, 'center');
-    this.text('遊んでくれて ありがとう', W / 2, y + 74, 14, '#6a5444', 'center');
-    const total = STRATA.reduce((a, st) => a + st.items.length, 0);
-    const found = Object.keys(s.found).length;
+    const y = this.H * 0.16;
+    p.rect(24, y, W - 48, 400, { fill: PAPER, lw: 3 }, 16);
+    this.text('3つ目の岩盤を 越えた！', W / 2, y + 40, 26, INK, 'center');
+    this.text(`${s.meta.runs + 1}回目の夏休み`, W / 2, y + 72, 14, '#6a5444', 'center');
+    const z = zukanCount(s.meta);
+    const pts = studyPoints(s);
     const rows = [
-      ['プレイ時間', clock(s.t)],
+      ['この夏の時間', clock(s.t)],
       ['深さ', meters(s.depth)],
-      ['出土品', `${found} / ${total} 種類`],
-      ['振った回数', `${num(s.swings)} 回`],
-      ['道具', toolName(toolTier(s.toolLv))],
+      ['図鑑', `${z.found} / ${z.total} 種類`],
+      ['いま出すと', `はなまる ${pts.total}`],
     ];
     rows.forEach(([k, v], i) => {
-      this.text(k, 56, y + 112 + i * 30, 15, '#6a5444');
-      this.text(v, W - 56, y + 112 + i * 30, 16, INK, 'right');
+      this.text(k, 56, y + 108 + i * 30, 15, '#6a5444');
+      this.text(v, W - 56, y + 108 + i * 30, 16, INK, 'right');
     });
-    this.text('縄文の層から先は 準備中。でも まだ掘れます。', W / 2, y + 272, 13, '#6a5444', 'center');
-    this.button(W / 2 - 90, y + 292, 180, 50, 'まだ掘る', () => (this.endCard = false), AMBER, 18);
+    const lines = this.wrap('ここで自由研究を出してもいいし、縄文の層を もっと掘ってもいい（深いほど はなまるが増える）。', 13, W - 96);
+    lines.forEach((ln, i) => this.text(ln, W / 2, y + 240 + i * 18, 13, '#6a5444', 'center'));
+    this.button(W / 2 - 120, y + 284, 240, 46, '自由研究を出す', () => {
+      this.endCard = false;
+      this.modal = 'submit';
+    }, AMBER, 17);
+    this.button(W / 2 - 120, y + 340, 240, 40, 'まだ掘る', () => (this.endCard = false), '#e6dccb', 15);
+  }
+
+  // ---- パネルの上の帯：図鑑と自由研究（中くらいの目標と、長い目標をいつも見せる）
+  private drawStrip(x: number, y: number, w: number, h: number) {
+    const s = this.s;
+    const p = this.pen;
+    const z = zukanCount(s.meta);
+    // 図鑑
+    const zw = 128;
+    p.rect(x, y, zw, h, { fill: '#fffaf0', lw: 2 }, 8);
+    this.text('図鑑', x + 10, y + h / 2 + 1, 14, INK);
+    this.text(`${z.found}/${z.total}`, x + zw - 10, y + h / 2 + 1, 14, '#4f86c6', 'right');
+    this.btns.push({ x, y, w: zw, h, fn: () => (this.modal = 'zukan') });
+    // 自由研究
+    const sx = x + zw + 8;
+    const sw = w - zw - 8;
+    if (canSubmit(s)) {
+      const pts = studyPoints(s);
+      const rest = nextPointDepth(s.depth) - s.depth;
+      p.rect(sx, y, sw, h, { fill: '#ffe7a8', lw: 2 }, 8);
+      this.text('自由研究を出す', sx + 10, y + 11, 13, INK);
+      this.text(`あと${smallMeters(rest)}で +1`, sx + 10, y + 25, 10, '#8a6a4a');
+      this.text(`はなまる ${pts.total}`, sx + sw - 10, y + h / 2 + 1, 15, '#d9534a', 'right');
+      this.btns.push({ x: sx, y, w: sw, h, fn: () => (this.modal = 'submit') });
+    } else {
+      p.rect(sx, y, sw, h, { fill: '#e2d6c0', lw: 2 }, 8);
+      this.text('自由研究', sx + 10, y + h / 2 + 1, 13, '#8a7a6a');
+      this.text(STUDY.locked, sx + sw - 10, y + h / 2 + 1, 11, '#8a7a6a', 'right');
+    }
+  }
+
+  /** 画面を暗くして、どこを押しても下に通さない */
+  private dim(close?: () => void) {
+    const c = this.ctx;
+    c.fillStyle = 'rgba(40,24,14,0.6)';
+    c.fillRect(0, 0, W, this.H);
+    this.btns.push({ x: 0, y: 0, w: W, h: this.H, fn: close ?? (() => {}) });
+  }
+
+  // ---- トシ子さんの差し入れ（3つから1つ）
+  private drawGiftModal() {
+    const s = this.s;
+    if (!s.offer) {
+      this.modal = null;
+      return;
+    }
+    const p = this.pen;
+    this.dim();
+    const y0 = Math.max(110, this.H * 0.17);
+    this.text('トシ子さんの差し入れ', W / 2, y0, 24, '#fffaf0', 'center', INK);
+    this.text('どれか1つ（この夏休みのあいだ ずっと効く）', W / 2, y0 + 30, 13, '#fffaf0', 'center', 'rgba(40,24,14,0.8)');
+    s.offer.forEach((id, i) => {
+      const g = GIFT_INFO[id];
+      const y = y0 + 54 + i * 116;
+      const have = s.gifts[id] ?? 0;
+      p.rect(22, y + 4, W - 44, 104, { fill: 'rgba(59,42,32,0.3)', stroke: 'none' }, 12);
+      p.rect(20, y, W - 44, 104, { fill: '#fffaf0', lw: 3 }, 12);
+      this.text(g.name, 36, y + 24, 20, INK);
+      if (have > 0) this.text(`持ってる ×${have}（重ねがけ）`, W - 36, y + 24, 11, '#7a9a5a', 'right');
+      this.text(g.effect(), 36, y + 52, 14, '#c0563a');
+      this.wrap(g.flavor, 12, W - 80)
+        .slice(0, 2)
+        .forEach((ln, j) => this.text(ln, 36, y + 76 + j * 15, 12, '#6a5444'));
+      this.btns.push({
+        x: 20,
+        y,
+        w: W - 44,
+        h: 104,
+        fn: () => {
+          pickGift(s, id);
+          this.modal = null;
+        },
+      });
+    });
+  }
+
+  // ---- 図鑑（ユウタの標本箱）
+  private drawZukanModal() {
+    const s = this.s;
+    const p = this.pen;
+    this.dim(() => (this.modal = null));
+    const top = 34;
+    const bottom = this.H - 20;
+    p.rect(14, top, W - 28, bottom - top, { fill: PAPER, lw: 3 }, 14);
+    const z = zukanCount(s.meta);
+    this.text('ユウタの標本箱（図鑑）', W / 2, top + 26, 20, INK, 'center');
+    this.text(`${z.found} / ${z.total} 種類　はじめて見つけると 自由研究 +1点`, W / 2, top + 50, 11, '#6a5444', 'center');
+    let y = top + 72;
+    STRATA.forEach((st, k) => {
+      const done = isSetComplete(s.meta, k);
+      const n = st.items.filter((it) => s.meta.zukan[it.id]).length;
+      p.rect(26, y, W - 52, 20, { fill: st.color, lw: 1.8 }, 6);
+      this.text(`${st.name}　${n}/${st.items.length}`, 34, y + 10, 13, '#fffaf0', 'left', 'rgba(40,24,14,0.6)');
+      this.text(done ? `そろった！ 土代×${BAL.zukan.setBonus}` : `そろうと 土代×${BAL.zukan.setBonus}（ずっと）`, W - 34, y + 10, 11, '#fffaf0', 'right', 'rgba(40,24,14,0.6)');
+      y += 28;
+      st.items.forEach((it, i) => {
+        const col = i % 2;
+        const row = Math.floor(i / 2);
+        const tx = 34 + col * ((W - 68) / 2);
+        const ty = y + row * 17;
+        const got = s.meta.zukan[it.id];
+        this.text(got ? it.name : '？？？', tx, ty, 12, got ? (it.rarity === 0 ? INK : RARITY_COLORS[it.rarity]) : '#b0a290');
+        if (got && got > 1) this.text(`×${got}`, tx + (W - 68) / 2 - 10, ty, 10, '#a89a86', 'right');
+      });
+      y += Math.ceil(st.items.length / 2) * 17 + 8;
+    });
+    this.button(W / 2 - 70, bottom - 54, 140, 40, 'とじる', () => (this.modal = null), AMBER, 15);
+  }
+
+  // ---- 自由研究を出す？
+  private drawSubmitModal() {
+    const s = this.s;
+    const p = this.pen;
+    this.dim(() => (this.modal = null));
+    const y = this.H * 0.14;
+    p.rect(22, y, W - 44, 430, { fill: PAPER, lw: 3 }, 16);
+    this.text(STUDY.title, W / 2, y + 34, 18, INK, 'center');
+    const pts = studyPoints(s);
+    const rows: [string, string][] = [
+      [`深さ ${meters(s.depth)}`, `${pts.depth}`],
+      [`新発見 ${s.runNew}種類`, `${pts.fresh}`],
+    ];
+    rows.forEach(([k, v], i) => {
+      this.text(k, 50, y + 76 + i * 30, 15, '#6a5444');
+      this.text(`はなまる ${v}`, W - 50, y + 76 + i * 30, 15, INK, 'right');
+    });
+    p.line(50, y + 128, W - 50, y + 128, { lw: 1.5 });
+    this.text('もらえる はなまる', 50, y + 150, 16, INK);
+    this.text(`${pts.total}`, W - 50, y + 150, 26, '#d9534a', 'right');
+    const rest = nextPointDepth(s.depth) - s.depth;
+    this.text(`あと ${smallMeters(rest)} 掘ると、はなまる +1`, W / 2, y + 184, 13, '#8a6a4a', 'center');
+    this.wrap(STUDY.confirm, 12, W - 90).forEach((ln, i) => this.text(ln, W / 2, y + 214 + i * 17, 12, '#6a5444', 'center'));
+    this.button(W / 2 - 110, y + 300, 220, 50, '出す', () => {
+      this.modal = null;
+      this.release();
+      submit(s);
+    }, AMBER, 19);
+    this.button(W / 2 - 110, y + 364, 220, 42, 'まだ掘る', () => (this.modal = null), '#e6dccb', 15);
+  }
+
+  // ---- 夏休みの計画ノート（はなまるの使い道。ここで頭を使う）
+  private drawNoteModal() {
+    const s = this.s;
+    const p = this.pen;
+    this.dim();
+    const top = 30;
+    const bottom = this.H - 16;
+    p.rect(12, top, W - 24, bottom - top, { fill: PAPER, lw: 3 }, 14);
+    let y = top + 28;
+    const ls = this.lastSubmit;
+    if (ls) {
+      this.text(`${ls.runs}回目の夏休み、おしまい`, W / 2, y, 20, INK, 'center');
+      this.text(`はなまる +${ls.points.total}（深さ ${ls.points.depth} ＋ 新発見 ${ls.points.fresh}）`, W / 2, y + 26, 13, '#d9534a', 'center');
+      this.wrap(`先生より：「${ls.comment}」`, 12, W - 70).slice(0, 2).forEach((ln, i) => this.text(ln, W / 2, y + 48 + i * 16, 12, '#6a5444', 'center'));
+      y += 84;
+    }
+    p.line(28, y, W - 28, y, { lw: 1.5 });
+    this.text('夏休みの計画ノート', 30, y + 22, 18, INK);
+    this.text(`はなまる ${s.meta.hanamaru}`, W - 30, y + 22, 18, '#d9534a', 'right');
+    this.text('どれを伸ばすかは 自由。ずっと残ります', 30, y + 44, 11, '#8a6a4a');
+    y += 58;
+    const rowH = Math.min(78, (bottom - 70 - y) / NOTE_IDS.length - 6);
+    NOTE_IDS.forEach((id, i) => {
+      const info = NOTE_INFO[id];
+      const lv = s.meta.note[id];
+      const cost = noteCost(lv);
+      const can = s.meta.hanamaru >= cost;
+      const ry = y + i * (rowH + 6);
+      p.rect(24, ry, W - 48, rowH, { fill: '#fffaf0', lw: 2 }, 10);
+      this.text(`${info.name}`, 36, ry + 16, 16, INK);
+      this.text(`${lv}段`, 36 + this.measure(info.name, 16) + 8, ry + 17, 12, '#8a6a4a');
+      this.text(info.who, 36, ry + 35, 10, '#8a6a4a');
+      this.text(`いま：${lv > 0 ? info.effect(lv) : 'なし'}`, 36, ry + 51, 10.5, '#8a7a6a');
+      this.text(`次　：${info.effect(lv + 1)}`, 36, ry + 65, 10.5, '#c0563a');
+      const bw = 92;
+      const bx = W - 30 - bw;
+      p.rect(bx, ry + 10, bw, rowH - 20, { fill: can ? AMBER : '#ece3d2', lw: 2 }, 10);
+      this.text(`はなまる ${cost}`, bx + bw / 2, ry + rowH / 2 - 6, 13, can ? INK : '#a89a86', 'center');
+      this.text(can ? '書きこむ' : 'たりない', bx + bw / 2, ry + rowH / 2 + 11, 10, can ? '#6a4a2a' : '#a89a86', 'center');
+      this.btns.push({
+        x: bx,
+        y: ry,
+        w: bw,
+        h: rowH,
+        fn: () => {
+          if (buyNote(s, id)) this.sfx.buy();
+        },
+      });
+    });
+    this.button(W / 2 - 130, bottom - 60, 260, 46, `${s.meta.runs + 1}回目の夏休みを はじめる`, () => this.startSummer(), AMBER, 16);
+  }
+
+  private startSummer() {
+    this.modal = null;
+    this.lastSubmit = null;
+    this.say('toshiko', pick(STUDY.newSummer), true);
+    this.heroSay = { text: STUDY.heroNewSummer, life: 4 };
+    this.saveNow();
   }
 
   /** 留守のあいだに進んだ分（戻ってきたくなる理由） */

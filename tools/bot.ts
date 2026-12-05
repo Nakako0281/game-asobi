@@ -1,6 +1,26 @@
 // 自動プレイBot。ゲーム本体と同じ logic.ts と balance.ts を動かして、体験のタイミングを測る
-import { type UpgradeKind, pochiDps, toolPower, BAL } from '../src/balance';
-import { buy, canBuy, challenge, collectShiny, costOf, digSpeed, drain, feverMult, isUnlocked, newState, press, step } from '../src/logic';
+import { type GiftId, type NoteId, type UpgradeKind, BAL, NOTE_IDS, noteCost, pochiDps, toolPower } from '../src/balance';
+import {
+  type Meta,
+  type State,
+  type StudyPoints,
+  buy,
+  buyNote,
+  canBuy,
+  challenge,
+  collectShiny,
+  costOf,
+  digSpeed,
+  drain,
+  feverMult,
+  isUnlocked,
+  newMeta,
+  newState,
+  pickGift,
+  press,
+  step,
+  submit,
+} from '../src/logic';
 
 export interface BotOptions {
   /** 画面を押している時間の割合（0 = 完全放置、1 = ずっと長押し） */
@@ -15,6 +35,21 @@ export interface BotOptions {
   /** 強化を買うか（false = 完全放置で何も買わない） */
   buys?: boolean;
   dt?: number;
+  /** ずっと残るもの（2回目以降の夏休みを試すとき） */
+  meta?: Meta;
+  /** 3体目の岩盤を越えたら終わる */
+  stopAtClear?: boolean;
+  /** 差し入れの選び方（なければ、押す割合に合ったものを選ぶ） */
+  pickGift?: (ids: GiftId[]) => GiftId;
+}
+
+/** 押す人は麦茶、押さない人は応援とおやつ、が好き（ふつうの人の選び方のまね） */
+export function defaultGiftPick(pressFrac: number): (ids: GiftId[]) => GiftId {
+  const pref: GiftId[] =
+    pressFrac >= 0.5
+      ? ['mugicha', 'oyatsu', 'monosashi', 'mushimegane', 'gunte', 'katori', 'uchiwa', 'ouen']
+      : ['ouen', 'oyatsu', 'monosashi', 'mushimegane', 'gunte', 'katori', 'uchiwa', 'mugicha'];
+  return (ids) => [...ids].sort((a, b) => pref.indexOf(a) - pref.indexOf(b))[0];
 }
 
 export interface BotReport {
@@ -33,6 +68,9 @@ export interface BotReport {
   shinies: number;
   /** 1秒ごとの「掘った距離の合計」（出土品はこの距離ごとに出る） */
   dug: number[];
+  gifts: { t: number; id: GiftId }[];
+  /** 終わったときの状態（自由研究を出すのに使う） */
+  final: State;
 }
 
 const KINDS: UpgradeKind[] = ['tool', 'pochi', 'sato'];
@@ -40,8 +78,9 @@ const KINDS: UpgradeKind[] = ['tool', 'pochi', 'sato'];
 export function runBot(o: BotOptions): BotReport {
   const dt = o.dt ?? 0.05;
   const reaction = o.reaction ?? 0.5;
-  const s = newState(o.seed ?? 1);
-  const rep: BotReport = { buys: [], unlocks: {}, bosses: [], strata: [0], clearT: null, endDepth: 0, items: [], levels: [], speeds: [], shinies: 0, dug: [] };
+  const s = newState(o.seed ?? 1, o.meta ?? newMeta());
+  const giftPick = o.pickGift ?? defaultGiftPick(o.press);
+  const rep: BotReport = { buys: [], unlocks: {}, bosses: [], strata: [0], clearT: null, endDepth: 0, items: [], levels: [], speeds: [], shinies: 0, dug: [], gifts: [], final: null as unknown as State };
   let nextSnap = 0;
   let buyTimer = 0;
   let loseT = 0;
@@ -55,7 +94,7 @@ export function runBot(o: BotOptions): BotReport {
   const speedAt = () => (digSpeed(s, false) * (1 - o.press) + digSpeed(s, true) * o.press) / feverMult(s);
   rep.speeds.push({ k: 0, enter: speedAt(), boss: 0, enterT: 0, bossT: 0 });
 
-  while (s.t < o.duration) {
+  while (s.t < o.duration && !(o.stopAtClear && rep.clearT != null)) {
     // 10秒のうち press の割合だけ押している
     const want = (s.t % 10) / 10 < o.press;
     if (want !== s.pressing) press(s, want);
@@ -116,6 +155,12 @@ export function runBot(o: BotOptions): BotReport {
         case 'clearM0':
           rep.clearT = s.t;
           break;
+        case 'offer': {
+          const id = giftPick(e.ids);
+          pickGift(s, id);
+          rep.gifts.push({ t: s.t, id });
+          break;
+        }
         case 'item':
           rep.items.push({ t: s.t, rarity: e.rarity });
           break;
@@ -132,6 +177,7 @@ export function runBot(o: BotOptions): BotReport {
     }
   }
   rep.endDepth = s.depth;
+  rep.final = s;
   return rep;
 }
 
@@ -175,4 +221,31 @@ export function dugGrowth(r: BotReport, k: number): number {
   const early = at(sp.enterT + 60) - at(sp.enterT);
   const late = at(sp.bossT) - at(sp.bossT - 60);
   return early > 0 ? late / early : 0;
+}
+
+/** 計画ノートの買い方：いちばん安い段から。同じ値段なら好みの順 */
+export function spendNotes(s: State, pref: NoteId[]) {
+  for (let n = 0; n < 100; n++) {
+    const opts = [...NOTE_IDS].sort((a, b) => noteCost(s.meta.note[a]) - noteCost(s.meta.note[b]) || pref.indexOf(a) - pref.indexOf(b));
+    if (!buyNote(s, opts[0])) break;
+  }
+}
+
+export interface CampaignRun {
+  report: BotReport;
+  points: StudyPoints | null;
+}
+
+/** 何回かの夏休み：3体目の岩盤を越えたら自由研究を出して、はなまるでノートを買って、次の夏へ */
+export function runCampaign(o: { press: number; runs: number; seed?: number; duration?: number }): CampaignRun[] {
+  const meta = newMeta();
+  const out: CampaignRun[] = [];
+  const pref: NoteId[] = o.press >= 0.5 ? ['arm', 'eye', 'plan', 'lazy'] : ['lazy', 'eye', 'plan', 'arm'];
+  for (let i = 0; i < o.runs; i++) {
+    const report = runBot({ press: o.press, duration: o.duration ?? 3600, seed: (o.seed ?? 1) + i * 101, meta, stopAtClear: true });
+    const points = submit(report.final);
+    spendNotes(report.final, pref);
+    out.push({ report, points });
+  }
+  return out;
 }

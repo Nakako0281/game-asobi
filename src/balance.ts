@@ -12,16 +12,16 @@ export const BAL = {
   //   強化（10Lvごとの大きな倍率）が F を十分に上回るようにして、岩盤の前では入ったときの8倍以上の速さで掘れるようにする（tests/fun.test.ts）
   //   次の地層に入ると H が J 倍、M が K 倍に一気に上がる（ノコギリ型：境目でまた硬くなる）
   //   M0 の反省：F を大きくして力の伸びに硬さを合わせると、何度強化しても「1振り数cm」のままで、強くなった実感がなかった
-  //   値は tools/tune.ts の探索結果を丸めたもの（2026-12-05 M1）
-  curve: { h0: 430, m0: 100, F: [1.725, 1.2, 1.27], G: [1.36, 1.108, 1.145], J: [8, 3, 3], K: [48.7, 5.65, 5.65], gInf: 1.004, qInf: 1.002 },
+  //   値は tools/tune.ts の探索結果を丸めたもの（2026-12-05 M2：差し入れ込みで探し直し）
+  curve: { h0: 505, m0: 100, F: [2.007, 1.2, 1.59], G: [1.616, 1.134, 1.377], J: [12.9, 3.83, 3.83], K: [23.1, 7.01, 7.01], gInf: 1.004, qInf: 1.002 },
 
   // 地層の深さ。bottom に着くと岩盤ボス。bossMeters は「下端の硬さで何m ぶん」の耐久か
   // 硬さのカーブは地層の長さで割ってあるので、深さの数字は見た目だけを決める（1タップで数cm 進むくらい）
   // h0, h1, m0, m1 は curve から buildStrata() で計算する
   strata: [
-    { top: 0, bottom: 30, h0: 0, h1: 0, m0: 0, m1: 0, bossMeters: 5.4 },
-    { top: 30, bottom: 100, h0: 0, h1: 0, m0: 0, m1: 0, bossMeters: 7.0 },
-    { top: 100, bottom: 250, h0: 0, h1: 0, m0: 0, m1: 0, bossMeters: 18.4 },
+    { top: 0, bottom: 30, h0: 0, h1: 0, m0: 0, m1: 0, bossMeters: 4.25 },
+    { top: 30, bottom: 100, h0: 0, h1: 0, m0: 0, m1: 0, bossMeters: 6.4 },
+    { top: 100, bottom: 250, h0: 0, h1: 0, m0: 0, m1: 0, bossMeters: 12.5 },
     { top: 250, bottom: Infinity, h0: 0, h1: 0, m0: 0, m1: 0, bossMeters: 0 },
   ] as Stratum[],
 
@@ -31,10 +31,10 @@ export const BAL = {
 
   // 道具（1振りの力）。cost = cost0 × costR^(Lv-1)、最初の1回はタダ（進捗付与効果）
   // 力 = power0 × Lv × tierMult^(Lv÷10 の切り捨て)。10Lv ごとに道具が変わって力が tierMult 倍（マイルストーン倍率）
-  tool: { cost0: 9, costR: 1.54, power0: 1, tierEvery: 10, tierMult: 2.97 },
+  tool: { cost0: 8.4, costR: 1.427, power0: 1, tierEvery: 10, tierMult: 2.86 },
 
   // ポチ（放置で掘る）。2本目の強化軸。1〜3分で解放（docs/01 §3）
-  pochi: { unlockDepth: 10.3, cost0: 530, costR: 1.244, dps0: 4.5, tierEvery: 10, tierMult: 2.97 },
+  pochi: { unlockDepth: 9.2, cost0: 500, costR: 1.225, dps0: 5.25, tierEvery: 10, tierMult: 2.86 },
 
   // 佐藤さんへの手みやげ（売値の倍率）。3本目の強化軸
   sato: { unlockStratum: 1, cost0: 40000, costR: 3.2, bonus: 0.3 },
@@ -79,7 +79,64 @@ export const BAL = {
 
   // 稼ぎの速さの移動平均（秒）
   incomeTau: 8,
+
+  // ---- M2：考える・もう1回（docs/02_concept_horita.md「M2」）
+
+  // トシ子さんの差し入れ：岩盤を越えるたびに3つから1つ選ぶ（この夏休みのあいだだけ効く。重ねがけできる）
+  // 「どれを選ぶか」で頭を使う（自己決定理論：自律性）。プレイの仕方や計画ノートと組み合わせると強い
+  // 指数的に伸びるゲームでは ×1.4 くらいの倍率は誤差になる（選んでも差が出ない）。選ぶ意味があるように ×2〜3 にする
+  gifts: {
+    offer: 3,
+    mugicha: { boost: 2.3 }, // 冷えた麦茶：ふんばり（長押し）の力
+    ouen: { auto: 2.3 }, // ユウタの応援：押していないときの力
+    oyatsu: { pochi: 2.5 }, // ポチのおやつ：ポチの力
+    mushimegane: { itemValue: 3, rare: 2 }, // 虫めがね：出土品の値段とレアの出やすさ
+    monosashi: { soil: 2 }, // 佐藤さんのものさし：土代
+    gunte: { toolCost: 0.4 }, // 新しい軍手：道具の強化が安い
+    uchiwa: { bossTime: 15 }, // うちわ：岩盤の制限時間（秒）
+    katori: { shiny: 0.4, fever: 2 }, // 蚊取り線香：光る何かの間隔、おにぎりの時間
+  },
+
+  // 夏休みの自由研究（周回）。岩盤1を越えると出せる。出すと穴は埋め戻され、最初から（図鑑とノートは残る）
+  // はなまる = 深さの点 + 新発見の点。深さの点 = floor(a × (深さ ÷ d0)^p)（逓減させる：docs/01 §2）
+  study: { unlockStratum: 1, a: 3, d0: 30, p: 0.75, perNew: 1 },
+
+  // 夏休みの計画ノート（はなまるで買う。ずっと残る）。段 n → n+1 の値段 = cost0 × (n+1)
+  // 4つの方針から選ぶ：長押し派 / 放置派 / お宝派 / 段取り派
+  note: {
+    cost0: 4,
+    arm: { boost: 1.4 }, // 腕っぷし：ふんばりの力（1段ごと）
+    lazy: { auto: 1.3, pochi: 1.4 }, // ほったらかし：押していないときの力とポチ
+    eye: { itemValue: 1.5, rare: 1.2 }, // 鑑定眼：出土品の値段とレアの出やすさ
+    plan: { startTool: 3, soil: 1.2 }, // 段取り：はじめから道具が Lv+5、土代
+  },
+
+  // 図鑑：1つの地層の出土品が全部そろうと、土代がずっと ×setBonus（そろった地層の数だけ重なる）
+  zukan: { setBonus: 1.25 },
 };
+
+export type GiftId = 'mugicha' | 'ouen' | 'oyatsu' | 'mushimegane' | 'monosashi' | 'gunte' | 'uchiwa' | 'katori';
+export const GIFT_IDS: GiftId[] = ['mugicha', 'ouen', 'oyatsu', 'mushimegane', 'monosashi', 'gunte', 'uchiwa', 'katori'];
+export type NoteId = 'arm' | 'lazy' | 'eye' | 'plan';
+export const NOTE_IDS: NoteId[] = ['arm', 'lazy', 'eye', 'plan'];
+
+/** ノートの段を1つ上げる値段（いまの段 lv） */
+export function noteCost(lv: number): number {
+  return BAL.note.cost0 * (lv + 1);
+}
+
+/** 深さ d まで掘ったときの「深さの点」 */
+export function depthPoints(d: number): number {
+  const st = BAL.study;
+  return Math.floor(st.a * Math.pow(Math.max(0, d) / st.d0, st.p));
+}
+
+/** 深さの点が次に1増える深さ */
+export function nextPointDepth(d: number): number {
+  const st = BAL.study;
+  const n = depthPoints(d) + 1;
+  return st.d0 * Math.pow(n / st.a, 1 / st.p);
+}
 
 export type UpgradeKind = 'tool' | 'pochi' | 'sato';
 
