@@ -4,8 +4,12 @@
 // 根拠と目標値: docs/01_research.md
 
 export const BAL = {
-  // 進捗付与効果（Nunes & Drèze 2006）：「きのうの夜から掘っていた」ので5m（最初の地層の約2割）から始まる
-  start: { depth: 5, money: 0 },
+  // M3：1日 = 1回の挑戦。毎朝、穴は町内会に埋め戻されていて、地表（0m）から掘る
+  start: { depth: 0, money: 0 },
+
+  // 体力（水筒）：掘っているあいだ毎秒1減る。0になったら その日はおしまい（ゲームオーバー。お金と強化は残る）
+  // 体力 = base + perLv × Lv。強化の値段 = cost0 × costR^Lv。tierEvery Lv ごとに入れ物が大きくなる（見た目だけ）
+  bottle: { base: 20, perLv: 3, cost0: 30, costR: 1.5, tierEvery: 5 },
 
   // 地層（ステージ）の硬さ H と土代 M のカーブを決めるつまみ。
   //   地層の中では、上端→下端で H が F 倍、M が G 倍になる
@@ -33,14 +37,16 @@ export const BAL = {
   // 力 = power0 × Lv × tierMult^(Lv÷10 の切り捨て)。10Lv ごとに道具が変わって力が tierMult 倍（マイルストーン倍率）
   tool: { cost0: 8.4, costR: 1.427, power0: 1, tierEvery: 10, tierMult: 2.86 },
 
-  // ポチ（放置で掘る）。2本目の強化軸。1〜3分で解放（docs/01 §3）
+  // ポチ（いっしょに掘る）。押さなくても効く強化軸。最高記録が unlockDepth を越えると縁側で買えるようになる
   pochi: { unlockDepth: 9.2, cost0: 500, costR: 1.225, dps0: 5.25, tierEvery: 10, tierMult: 2.86 },
 
-  // 佐藤さんへの手みやげ（売値の倍率）。3本目の強化軸
+  // 佐藤さんへの手みやげ（売値の倍率）。岩盤を unlockStratum 枚割ると買える。先行投資（すぐには深くならないが、あとの稼ぎが増える）
   sato: { unlockStratum: 1, cost0: 40000, costR: 3.2, bonus: 0.3 },
 
-  // 岩盤ボス。初挑戦の勝率は 70〜85% を狙う（85%ルール / Juul 2009）
-  boss: { time: 30, introTime: 1.8, retryIntro: 0.8, rewardSecs: 40 },
+  // 岩盤ボス。制限時間はない（その日の体力がそのまま制限時間）。割るまでのあいだ体力は減る
+  // introTime のあいだ（「なにか かたいものに当たった！」）は体力が減らない
+  // はじめて割ったときだけ、ほうび（下端の土代の rewardMeters m ぶん）
+  boss: { introTime: 1.2, rewardMeters: 8 },
 
   // 出土品（ランダム報酬）。「掘った距離」で出る → 速く掘れるほどザクザク出る
   // M0 の反省：時間で出していたので、強くなっても出る数が増えなかった
@@ -60,85 +66,29 @@ export const BAL = {
     ],
   },
 
-  // 光る何か：ときどき壁に出る。押すと中身が出る（何が出るかわからない＝不確実性）
-  // 見るだけで取れるので、指は疲れない。出る間隔もばらつかせる（変動間隔スケジュール）
+  // 光る何か：掘っているあいだ、ときどき壁に出る。押すと中身が出る（何が出るかわからない＝不確実性）
+  // 中身：おにぎり（体力が回復＝今日もう少し掘れる） / へそくり（お金） / 宝の地図（次の出土品がめずらしい以上）
+  // 見逃しても何も失わない。押す一手間で「今日の挑戦」が少し伸びる（ちょっとした腕前の要素）
   shiny: {
-    intervalMin: 25,
-    intervalMax: 55,
-    life: 7,
-    feverTime: 12,
-    feverMult: 3,
-    moneySecs: 40,
+    first: [6, 12],
+    intervalMin: 18,
+    intervalMax: 30,
+    life: 6,
+    onigiri: 0.2, // 体力の最大値に対する回復の割合
+    moneyMeters: 4, // へそくり＝いまの深さの土代の何mぶんか
     mapItems: 3,
-    // 中身の出やすさ：へそくり（お金） / おにぎり（フィーバー） / 宝の地図（次の出土品がめずらしい以上）
-    weights: [45, 35, 20],
+    weights: [45, 35, 20], // おにぎり / へそくり / 宝の地図
   },
 
-  // 留守のあいだも掘っている（最大8時間ぶん）。戻ってきたくなる理由
-  away: { maxSecs: 8 * 3600, minSecs: 60 },
-
-  // 稼ぎの速さの移動平均（秒）
+  // 稼ぎの速さの移動平均（秒）。表示用
   incomeTau: 8,
-
-  // ---- M2：考える・もう1回（docs/02_concept_horita.md「M2」）
-
-  // トシ子さんの差し入れ：岩盤を越えるたびに3つから1つ選ぶ（この夏休みのあいだだけ効く。重ねがけできる）
-  // 「どれを選ぶか」で頭を使う（自己決定理論：自律性）。プレイの仕方や計画ノートと組み合わせると強い
-  // 指数的に伸びるゲームでは ×1.4 くらいの倍率は誤差になる（選んでも差が出ない）。選ぶ意味があるように ×2〜3 にする
-  gifts: {
-    offer: 3,
-    mugicha: { boost: 2.3 }, // 冷えた麦茶：ふんばり（長押し）の力
-    ouen: { auto: 2.3 }, // ユウタの応援：押していないときの力
-    oyatsu: { pochi: 2.5 }, // ポチのおやつ：ポチの力
-    mushimegane: { itemValue: 3, rare: 2 }, // 虫めがね：出土品の値段とレアの出やすさ
-    monosashi: { soil: 2 }, // 佐藤さんのものさし：土代
-    gunte: { toolCost: 0.4 }, // 新しい軍手：道具の強化が安い
-    uchiwa: { bossTime: 15 }, // うちわ：岩盤の制限時間（秒）
-    katori: { shiny: 0.4, fever: 2 }, // 蚊取り線香：光る何かの間隔、おにぎりの時間
-  },
-
-  // 夏休みの自由研究（周回）。岩盤1を越えると出せる。出すと穴は埋め戻され、最初から（図鑑とノートは残る）
-  // はなまる = 深さの点 + 新発見の点。深さの点 = floor(a × (深さ ÷ d0)^p)（逓減させる：docs/01 §2）
-  study: { unlockStratum: 1, a: 3, d0: 30, p: 0.75, perNew: 1 },
-
-  // 夏休みの計画ノート（はなまるで買う。ずっと残る）。段 n → n+1 の値段 = cost0 × (n+1)
-  // 4つの方針から選ぶ：長押し派 / 放置派 / お宝派 / 段取り派
-  note: {
-    cost0: 4,
-    arm: { boost: 1.4 }, // 腕っぷし：ふんばりの力（1段ごと）
-    lazy: { auto: 1.3, pochi: 1.4 }, // ほったらかし：押していないときの力とポチ
-    eye: { itemValue: 1.5, rare: 1.2 }, // 鑑定眼：出土品の値段とレアの出やすさ
-    plan: { startTool: 3, soil: 1.2 }, // 段取り：はじめから道具が Lv+5、土代
-  },
 
   // 図鑑：1つの地層の出土品が全部そろうと、土代がずっと ×setBonus（そろった地層の数だけ重なる）
   zukan: { setBonus: 1.25 },
 };
 
-export type GiftId = 'mugicha' | 'ouen' | 'oyatsu' | 'mushimegane' | 'monosashi' | 'gunte' | 'uchiwa' | 'katori';
-export const GIFT_IDS: GiftId[] = ['mugicha', 'ouen', 'oyatsu', 'mushimegane', 'monosashi', 'gunte', 'uchiwa', 'katori'];
-export type NoteId = 'arm' | 'lazy' | 'eye' | 'plan';
-export const NOTE_IDS: NoteId[] = ['arm', 'lazy', 'eye', 'plan'];
-
-/** ノートの段を1つ上げる値段（いまの段 lv） */
-export function noteCost(lv: number): number {
-  return BAL.note.cost0 * (lv + 1);
-}
-
-/** 深さ d まで掘ったときの「深さの点」 */
-export function depthPoints(d: number): number {
-  const st = BAL.study;
-  return Math.floor(st.a * Math.pow(Math.max(0, d) / st.d0, st.p));
-}
-
-/** 深さの点が次に1増える深さ */
-export function nextPointDepth(d: number): number {
-  const st = BAL.study;
-  const n = depthPoints(d) + 1;
-  return st.d0 * Math.pow(n / st.a, 1 / st.p);
-}
-
-export type UpgradeKind = 'tool' | 'pochi' | 'sato';
+export type UpgradeKind = 'tool' | 'bottle' | 'pochi' | 'sato';
+export const UPGRADE_KINDS: UpgradeKind[] = ['tool', 'bottle', 'pochi', 'sato'];
 
 /** 地層の数 */
 export const STRATA_COUNT = BAL.strata.length;
@@ -232,6 +182,15 @@ export function pochiDps(lv: number): number {
   return BAL.pochi.dps0 * lv * Math.pow(BAL.pochi.tierMult, pochiTier(lv));
 }
 
+/** 水筒の体力（秒） */
+export function bottleSecs(lv: number): number {
+  return BAL.bottle.base + BAL.bottle.perLv * lv;
+}
+
+export function bottleTier(lv: number): number {
+  return Math.floor(lv / BAL.bottle.tierEvery);
+}
+
 /** 売値の倍率 */
 export function satoMult(lv: number): number {
   return 1 + BAL.sato.bonus * lv;
@@ -242,6 +201,8 @@ export function upgradeCost(kind: UpgradeKind, lv: number): number {
   switch (kind) {
     case 'tool':
       return BAL.tool.cost0 * Math.pow(BAL.tool.costR, lv - 1);
+    case 'bottle':
+      return BAL.bottle.cost0 * Math.pow(BAL.bottle.costR, lv);
     case 'pochi':
       return BAL.pochi.cost0 * Math.pow(BAL.pochi.costR, lv);
     case 'sato':

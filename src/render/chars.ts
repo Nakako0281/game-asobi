@@ -280,3 +280,48 @@ export function drawGift(p: Pen, cx: number, cy: number) {
   p.ellipse(cx - 5, cy - 16, 5, 3, { lw: 1.8 }, -0.4);
   p.ellipse(cx + 5, cy - 16, 5, 3, { lw: 1.8 }, 0.4);
 }
+
+/** 水筒（体力）のアイコン。tier で入れ物が変わる。fill: 中身の残り（0〜1） */
+export function drawBottle(p: Pen, tier: number, cx: number, cy: number, fill = 1) {
+  const tea = '#c98b3a';
+  const c = p.ctx;
+  const body = (x: number, y: number, w: number, h: number, r: number, col: string) => {
+    p.rect(x, y, w, h, { fill: col, lw: 2 }, r);
+    if (fill > 0) {
+      c.save();
+      c.beginPath();
+      c.rect(x + 2, y + h - (h - 4) * fill - 2, w - 4, (h - 4) * fill);
+      c.clip();
+      p.rect(x + 2, y + 2, w - 4, h - 4, { fill: tea, stroke: 'none' }, r);
+      c.restore();
+    }
+    p.rect(x, y, w, h, { lw: 2 }, r);
+  };
+  switch (Math.min(tier, 7)) {
+    case 0: // 湯のみ
+      body(cx - 10, cy - 8, 20, 18, 4, '#e8eef0');
+      p.line(cx - 6, cy - 2, cx + 6, cy - 2, { stroke: '#7aa0b0', lw: 1.4 });
+      break;
+    case 1: // 水筒
+      body(cx - 8, cy - 12, 16, 26, 6, '#7cb4d8');
+      p.rect(cx - 6, cy - 17, 12, 6, { fill: '#e9c46a', lw: 2 }, 2);
+      p.line(cx - 8, cy - 8, cx + 10, cy + 12, { stroke: '#5a3b22', lw: 1.6 });
+      break;
+    case 2: // 魔法びん
+      body(cx - 9, cy - 12, 18, 26, 5, '#e25b45');
+      p.rect(cx - 7, cy - 18, 14, 7, { fill: '#f6f2e8', lw: 2 }, 2);
+      p.line(cx - 9, cy, cx + 9, cy, { stroke: '#fff', lw: 1.6 });
+      break;
+    case 3: // やかん
+      body(cx - 13, cy - 6, 26, 18, 9, '#d9dde0');
+      p.line(cx + 12, cy - 2, cx + 18, cy - 9, { lw: 2.2 });
+      p.ellipse(cx, cy - 10, 9, 6, { lw: 2 }, 0, Math.PI, Math.PI * 2);
+      break;
+    default: {
+      // ポリタンク以上：大きな四角
+      const w = 22 + (tier - 4) * 3;
+      body(cx - w / 2, cy - 13, w, 26, 3, tier === 4 ? '#3f7fc4' : tier === 5 ? '#b8c0c8' : '#7a9a5a');
+      p.rect(cx - w / 2 + 3, cy - 18, 8, 6, { fill: '#e9c46a', lw: 2 }, 2);
+    }
+  }
+}

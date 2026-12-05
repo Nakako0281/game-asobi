@@ -1,10 +1,10 @@
 // バランスの自動探索: npx tsx tools/tune.ts [回数] [前回の結果.json]
-// docs/01_research.md §3 のタイミング目標に近づくように、balance.ts のつまみをランダム探索＋山登りで探す。
+// docs/01_research.md §3（M3）のタイミング目標に近づくように、balance.ts のつまみをランダム探索＋山登りで探す。
 // 結果は表示するだけ。採用する値は人（とAI）が balance.ts に書き写す。
 import { readFileSync } from 'node:fs';
 import { type P, RANGE, loss, measure } from './tune_core';
 
-let seed = 7;
+let seed = Number(process.env.TUNE_SEED ?? 7);
 const rnd = () => {
   seed = (seed * 1103515245 + 12345) & 0x7fffffff;
   return seed / 0x7fffffff;

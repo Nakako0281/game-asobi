@@ -1,6 +1,7 @@
 // バランス探索の部品：つまみ（P）、目標（TARGET）、測り方（measure）、損失（loss）。tools/tune.ts と tools/probe.ts で使う
-import { BAL, buildStrata, metersFor, toolPower } from '../src/balance';
-import { NORMAL_PRESS, dugGrowth, itemsPerMin, meanBuyInterval, pochiShare, runBot } from './bot';
+// 目標の根拠は docs/01_research.md §3（M3）
+import { BAL, buildStrata } from '../src/balance';
+import { type BotReport, NORMAL_PRESS, itemsPerMin, median, runBot } from './bot';
 
 export interface P {
   h0: number;
@@ -14,34 +15,59 @@ export interface P {
   K2: number;
   toolCost0: number;
   toolR: number;
+  tierMult: number;
   pochiDps: number;
   pochiCost0: number;
   pochiR: number;
   unlock: number;
-  tierMult: number;
+  bBase: number;
+  bPer: number;
+  bCost0: number;
+  bR: number;
+  boss1: number;
+  boss2: number;
+  boss3: number;
+  satoCost0: number;
+  satoR: number;
 }
 
 export const RANGE: Record<keyof P, [number, number, boolean]> = {
-  h0: [1, 3000, true],
-  F: [1.2, 40, true],
-  F2: [1.2, 8, true],
-  F3: [1.2, 8, true],
-  gamma: [0.3, 1.2, false],
-  J1: [2, 200, true],
-  J2: [3, 200, true],
+  h0: [0.5, 3000, true],
+  F: [1.2, 60, true],
+  F2: [1.2, 60, true],
+  F3: [1.2, 60, true],
+  gamma: [0.3, 1.4, false],
+  J1: [1.5, 200, true],
+  J2: [1.5, 200, true],
   K1: [1, 200, true],
   K2: [1, 200, true],
   toolCost0: [2, 2000, true],
-  toolR: [1.07, 1.7, false],
-  pochiDps: [0.5, 100, true],
-  pochiCost0: [500, 100000, true],
-  pochiR: [1.07, 1.5, false],
-  unlock: [6, 29, false],
+  toolR: [1.07, 1.8, false],
   tierMult: [2, 4, false],
+  pochiDps: [0.2, 200, true],
+  pochiCost0: [20, 100000, true],
+  pochiR: [1.07, 1.8, false],
+  unlock: [2, 29, false],
+  bBase: [15, 30, false],
+  bPer: [1, 6, false],
+  bCost0: [5, 5000, true],
+  bR: [1.1, 2.5, false],
+  boss1: [0.05, 200, true],
+  boss2: [0.05, 200, true],
+  boss3: [0.05, 200, true],
+  satoCost0: [100, 1e7, true],
+  satoR: [1.5, 5, false],
 };
 
-// 目標（押している時間が半分の、ふつうのプレイヤー）
-export const TARGET = { T1: 180, T2: 480, T3: 1000, i0: 4, i1: 8, i2: 15, share5: 0.35, share10: 0.5, pochi1: 70, grow: 8, zak: 4, ipm: 12, mps: 0.006 };
+// 目標（押している時間が半分の、ふつうのプレイヤー。考えて買う）
+export const TARGET = {
+  day1: 20, // 1日目の長さ（秒）
+  reach1: 200, // はじめて岩盤1に着くまでの時間（秒、縁側の時間をふくむ）
+  clear: 1320, // クリアまでの時間（秒）
+  runMed: 55, // 1日の長さ（まん中の値）
+  record: 0.8, // 最高記録を更新できた日の割合（85%ルールの類推）
+  pochiDay: 4,
+};
 
 export function apply(p: P) {
   BAL.curve.h0 = p.h0;
@@ -52,89 +78,105 @@ export function apply(p: P) {
   buildStrata();
   BAL.tool.cost0 = p.toolCost0;
   BAL.tool.costR = p.toolR;
+  BAL.tool.tierMult = p.tierMult;
+  BAL.pochi.tierMult = p.tierMult;
   BAL.pochi.dps0 = p.pochiDps;
   BAL.pochi.cost0 = p.pochiCost0;
   BAL.pochi.costR = p.pochiR;
   BAL.pochi.unlockDepth = p.unlock;
-  BAL.tool.tierMult = p.tierMult;
-  BAL.pochi.tierMult = p.tierMult;
+  BAL.bottle.base = p.bBase;
+  BAL.bottle.perLv = p.bPer;
+  BAL.bottle.cost0 = p.bCost0;
+  BAL.bottle.costR = p.bR;
+  BAL.strata[0].bossMeters = p.boss1;
+  BAL.strata[1].bossMeters = p.boss2;
+  BAL.strata[2].bossMeters = p.boss3;
+  BAL.sato.cost0 = p.satoCost0;
+  BAL.sato.costR = p.satoR;
 }
+
+/** 1人ぶんの数字。クリアできなかったら大きな値 */
+export function stats(r: BotReport) {
+  const NO = 1e5;
+  const upTo = r.clearDay ?? r.days.length;
+  const ds = r.days.slice(0, upTo);
+  const secs = ds.map((d) => d.secs).sort((a, b) => a - b);
+  const reach1 = r.reachDay[0] != null ? r.days[r.reachDay[0] - 1].playT + r.days[r.reachDay[0] - 1].secs : NO;
+  // 岩盤を割るのに何日かかったか（着いた日から数えて、1 = その日のうちに割れた）
+  const tries = [0, 1, 2].map((k) => (r.breakDay[k] != null && r.reachDay[k] != null ? r.breakDay[k] - r.reachDay[k] + 1 : 99));
+  const clearDayRec = r.clearDay ? r.days[r.clearDay - 1] : null;
+  return {
+    day1: r.days[0].secs,
+    buys1: r.days[0].buys.length,
+    reach1,
+    clear: r.clearT ?? NO,
+    clearDays: r.clearDay ?? 999,
+    runMed: secs[Math.floor(secs.length / 2)],
+    runMax: secs[secs.length - 1],
+    record: ds.slice(1).filter((d) => d.newBest).length / Math.max(1, ds.length - 1),
+    buyDays: ds.filter((d) => d.buys.length > 0).length / Math.max(1, ds.length),
+    pochiDay: r.pochiDay ?? 99,
+    tryMax: Math.max(...tries),
+    // 割れた岩盤のうち、着いた日に割れた数（壁らしさ。全部その日に割れると「できなかった！」がない）
+    firstTry: tries.filter((x) => x === 1).length,
+    // クリアした日に、庭の土（地層1）を何秒で抜けたか（強くなった実感）
+    pass1: clearDayRec?.enter[1] ?? NO,
+    ipm: itemsPerMin(r, upTo),
+  };
+}
+
+export type Stats = ReturnType<typeof stats>;
 
 export function measure(p: P) {
   apply(p);
-  for (const st of BAL.strata) st.bossMeters = 0.001; // 到着時刻だけを見るため、ボスはすぐ倒れるようにする
-  // 運の影響を減らすため、tests/fun.test.ts と同じ3通りの乱数で測って「まん中の値」をとる
-  const ms = [1, 2, 3].map((seed) => measureOne(seed));
-  const out = {} as Record<keyof (typeof ms)[0], number>;
-  for (const key of Object.keys(ms[0]) as (keyof (typeof ms)[0])[]) out[key] = ms.map((x) => x[key]).sort((x, y) => x - y)[1];
-  // まったく押さない人（強化は買う）が地層2に着く時刻
-  const idle = runBot({ press: 0, duration: 900 });
-  return { ...out, idle: idle.strata[1] ?? 3000 };
-}
-
-function measureOne(seed: number) {
-  const r = runBot({ press: NORMAL_PRESS, duration: 1800, seed });
-  const arrive = (k: number) => r.bosses.find((b) => b.k === k)?.t ?? 3000;
-  const pochiBuy = r.buys.find((b) => b.kind === 'pochi')?.t ?? 3000;
-  // 地層の中で、掘る速さが何倍になったか（いちばん伸びなかった地層）
-  const grows = r.speeds.filter((x) => x.k < 3).map((x) => (x.boss > 0 ? x.boss / x.enter : 1));
+  const seeds = [1, 2, 3];
+  const all = seeds.map((seed) => stats(runBot({ press: NORMAL_PRESS, seed, stopAtClear: true, maxDays: 60 })));
+  const out = {} as Record<keyof Stats, number>;
+  for (const key of Object.keys(all[0]) as (keyof Stats)[]) out[key] = median(all, (x) => x[key]);
+  // 作戦の差：道具だけ買う人、いちばん安い物から買う人、まったく押さない人
+  const other = (o: Parameters<typeof runBot>[0]) => median(seeds, (seed) => runBot({ ...o, seed, stopAtClear: true, maxDays: 90 }).clearT ?? 1e5);
   return {
-    // 軍手（タダの強化）のあと、1振りで進む深さ（最初から「掘れてる」感じがするように）
-    mps: metersFor(BAL.start.depth, 0, toolPower(2)),
-    T1: arrive(0),
-    T2: arrive(1),
-    T3: arrive(2),
-    i0: meanBuyInterval(r, 0, 60),
-    i1: meanBuyInterval(r, 60, 300),
-    i2: meanBuyInterval(r, 300, 900),
-    share5: Math.max(0.01, pochiShare(r, 300, NORMAL_PRESS)),
-    share10: Math.max(0.01, pochiShare(r, 600, NORMAL_PRESS)),
-    pochi1: pochiBuy,
-    pochiWait: pochiBuy - (r.unlocks.pochi ?? 0),
-    grow: Math.max(1.01, Math.min(...grows)),
-    // 岩盤の前の1分は、入ってすぐの1分より何倍掘れたか（＝出土品が何倍出るか）。いちばん伸びなかった地層
-    // 1〜10分の、1分あたりの出土品の数
-    ipm: Math.max(0.5, itemsPerMin(r, 60, 600)),
-    zak: Math.max(0.05, Math.min(...[0, 1, 2].map((k) => dugGrowth(r, k) || 0.05))),
+    ...out,
+    toolOnly: other({ press: NORMAL_PRESS, policy: 'toolOnly' }),
+    cheapest: other({ press: NORMAL_PRESS, policy: 'cheapest' }),
+    idle: other({ press: 0 }),
   };
 }
 
-export function loss(m: ReturnType<typeof measure>) {
+export type Measure = ReturnType<typeof measure>;
+
+export function loss(m: Measure) {
   const l = (a: number, b: number) => {
-    const v = Math.log(Math.min(a, 1e4) / b);
+    const v = Math.log(Math.max(1e-3, Math.min(a, 1e6)) / b);
     return v * v;
   };
   // テストの範囲から外れたら大きな罰（範囲の中なら0）
-  const out = (v: number, lo: number, hi: number) => (v < lo ? l(v, lo) : v > hi ? l(v, hi) : 0);
+  const out = (v: number, lo: number, hi: number) => (v < lo ? l(v, lo) + 0.05 : v > hi ? l(v, hi) + 0.05 : 0);
   const hard =
-    out(m.i0, 3, 5.7) +
-    out(m.i1, 4.2, 11.5) +
-    out(m.i2, 8.5, 38) +
-    out(m.T1, 160, 290) +
-    out(m.T3, 850, 1500) +
-    out(m.pochi1 - m.pochiWait, 32, 170) +
-    out(m.pochiWait, 0, 28) +
-    out(m.grow, 5.5, 1e9) +
-    out(m.zak, 3.3, 1e9) +
-    out(m.ipm, 11, 1e9) +
-    out(m.share5, 0.22, 0.57) +
-    out(m.share10, 0.32, 0.66) +
-    out(m.idle, 0, 850);
+    out(m.day1, 15, 30) +
+    out(m.buys1, 2, 99) +
+    out(m.reach1, 150, 330) +
+    out(m.clear, 900, 1800) +
+    out(m.runMed, 30, 90) +
+    out(m.runMax, 0, 150) +
+    out(m.record, 0.65, 0.95) +
+    out(m.buyDays, 0.9, 1) +
+    out(m.pochiDay, 2, 6) +
+    out(m.tryMax, 1, 3) +
+    out(m.firstTry, 0, 2) +
+    out(m.pass1, 0, 10) +
+    out(m.ipm, 15, 1e9) +
+    out(m.toolOnly / m.clear, 1.15, 1e9) +
+    out(m.cheapest / m.clear, 0, 1.6) +
+    out(m.idle / m.clear, 0, 2);
   return (
     20 * hard +
-    3 * l(m.T1, TARGET.T1) +
-    l(m.T2, TARGET.T2) +
-    l(m.T3, TARGET.T3) +
-    2 * l(m.i0, TARGET.i0) +
-    l(m.i1, TARGET.i1) +
-    l(m.i2, TARGET.i2) +
-    0.5 * l(m.share5, TARGET.share5) +
-    0.5 * l(m.share10, TARGET.share10) +
-    l(m.pochi1, TARGET.pochi1) +
-    l(Math.max(m.pochiWait, 15), 15) +
-    2 * l(Math.min(m.grow, TARGET.grow), TARGET.grow) +
-    2 * l(Math.min(m.zak, TARGET.zak), TARGET.zak) +
-    l(Math.min(m.ipm, TARGET.ipm), TARGET.ipm) +
-    l(Math.min(m.mps, TARGET.mps), TARGET.mps)
+    l(m.day1, TARGET.day1) +
+    2 * l(m.reach1, TARGET.reach1) +
+    2 * l(m.clear, TARGET.clear) +
+    l(m.runMed, TARGET.runMed) +
+    2 * l(m.record, TARGET.record) +
+    0.5 * l(m.pochiDay, TARGET.pochiDay) +
+    0.5 * l(Math.max(m.toolOnly / m.clear, 1.15), 1.4)
   );
 }

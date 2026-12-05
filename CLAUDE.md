@@ -11,9 +11,9 @@
 - src/balance.ts : 数値と数式（ここだけ）
 - src/logic.ts : ルール本体（画面・音に依存しない。Botからも動く）
 - src/game.ts : 画面・入力・演出 / src/render/ : コードで描く絵 / src/audio.ts : 合成音
-- src/data/ : 地層・出土品・セリフ・差し入れ・計画ノート（テキスト）
+- src/data/ : 地層・出土品・セリフ・1日の流れ（テキスト）
 - tools/bot.ts : 自動プレイBot / tests/fun.test.ts : 面白さの回帰テスト
-- tools/tune.ts, tune_core.ts, probe.ts, tune_boss.ts : バランスの探索（目標とテストの範囲は tune_core.ts）
+- tools/tune.ts, tune_core.ts, probe.ts : バランスの探索（目標とテストの範囲は tune_core.ts。岩盤の耐久もここで探す）
 
 ## ルール
 - アセット（画像・音声ファイル）は使わず、すべてコードで描画・合成する（docs/03_tech_and_art.md）
