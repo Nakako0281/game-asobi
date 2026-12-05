@@ -1,6 +1,7 @@
-// 面白さの回帰テスト（M1）：点数が腕前で決まるか、を自動プレイBotで確かめる
-// 目標と根拠は docs/concept.md「M1 のタイミング目標」
+// 面白さの回帰テスト（M2）：点数が腕前で決まるか、称号がどこまで上がるかを、自動プレイBotで確かめる
+// 目標と根拠は docs/concept.md「M2 のタイミング目標」
 import { describe, expect, it } from 'vitest';
+import { FIRST_NOT_TOFU, titleIdx } from '../src/data/world';
 import { judge } from '../src/logic';
 import { type Catch, type Skill, median, runBot } from '../tools/bot';
 
@@ -28,12 +29,12 @@ describe('点数は腕前で決まる（強化はない）', () => {
     expect(norm).toBeGreaterThan(rough * 3);
   });
 
-  it('連打する人は、ほとんど固くならない（プリンまで）', () => {
-    expect(scoreOf('mash', 'never')).toBeLessThan(0.012);
+  it('連打する人は、一人前豆腐にもなれない', () => {
+    expect(scoreOf('mash', 'never')).toBeLessThan(0.018);
   });
 
-  it('一定の間隔で押す人も、ほとんど固くならない（攻撃のリズムが毎回ちがう）', () => {
-    expect(scoreOf('metronome', 'never')).toBeLessThan(0.012);
+  it('一定の間隔で押す人も、一人前豆腐にもなれない（攻撃のリズムが毎回ちがう）', () => {
+    expect(scoreOf('metronome', 'never')).toBeLessThan(0.018);
   });
 
   it('上手な人の上位1割は、包丁より先まで行ける（めざす先がある）', () => {
@@ -49,10 +50,27 @@ describe('1回の挑戦（ふつうの人）', () => {
     expect(v).toBeLessThanOrEqual(90);
   });
 
-  it('ふつうの人の点数は、まん中で消しゴム〜鉛のおもり（0.1〜5）', () => {
+  it('ふつうの人の称号は、まん中で木綿豆腐〜高野豆腐（豆腐の段の後半）', () => {
     const v = median(normal, (r) => r.hv);
-    expect(v).toBeGreaterThanOrEqual(0.1);
-    expect(v).toBeLessThanOrEqual(5);
+    expect(v).toBeGreaterThanOrEqual(0.05);
+    expect(v).toBeLessThan(4);
+  });
+});
+
+describe('豆腐ですらなくなる（称号の後半）', () => {
+  const rate = (runs: { hv: number }[]) => runs.filter((r) => titleIdx(r.hv) >= FIRST_NOT_TOFU).length / runs.length;
+  it('上手な人は半分以上、ふつうの人は一部（4割まで）、雑な人はほとんどいない', () => {
+    expect(rate(runsOf('sharp'))).toBeGreaterThanOrEqual(0.5);
+    const n = rate(normal);
+    expect(n).toBeGreaterThan(0);
+    expect(n).toBeLessThanOrEqual(0.4);
+    expect(rate(runsOf('rough'))).toBeLessThanOrEqual(0.1);
+  });
+
+  it('ダイヤモンドカッターまで折るのは、上手な人でもまれ（2割まで）', () => {
+    const c = runsOf('sharp').filter((r) => r.cleared).length / N;
+    expect(c).toBeGreaterThan(0);
+    expect(c).toBeLessThanOrEqual(0.2);
   });
 });
 

@@ -2,10 +2,10 @@
 // 1回の挑戦 = 豆腐1丁。毎回同じ豆腐・同じ条件で始まる（強化なし。結果は腕前だけで決まる）
 // 相手に叩かれるたびに水が抜けて固くなる。当たる瞬間にふんばる（ジャスト）と大きく固くなり、続けるとコンボで伸びる
 // 受けそこねると「かたち」が減り、0 で崩れる。ときどき降ってくる薬味を取ると回復する（取るのも「押す」なので危険もある）
-import { BAL, type Foe, type Pattern, type ToppingKind, TOPPING_KINDS, hardenMult } from './balance';
-import { MATERIALS, MATERIAL_BY_ID, crumbleDish } from './data/materials';
+import { BAL, type Foe, type Pattern, type StageId, type ToppingKind, TOPPING_KINDS, hardenMult } from './balance';
+import { STAGES, TITLES } from './data/world';
 
-export const SAVE_VERSION = 2;
+export const SAVE_VERSION = 3; // M2：相手の並びが変わった（最高記録だけ引きつぐ）
 
 export type Phase = 'fight' | 'over';
 export type FoePhase = 'enter' | 'rest' | 'windup' | 'feint' | 'impact' | 'recover' | 'broken';
@@ -52,7 +52,8 @@ export type GameEvent =
   | { t: 'whiff' }
   | { t: 'hit'; q: Quality; mult: number; dmg: number; combo: number }
   | { t: 'comboBreak'; combo: number }
-  | { t: 'pass'; id: string }
+  | { t: 'title'; idx: number; first: boolean } // 称号が上がった（first：これまでの最高より上）
+  | { t: 'stage'; stage: StageId } // 場所が変わった
   | { t: 'break'; idx: number }
   | { t: 'toppingSpawn'; id: number }
   | { t: 'topping'; kind: ToppingKind; heal: number }
@@ -194,7 +195,12 @@ export function startRun(s: State) {
 }
 
 function enterFoe(s: State) {
-  setPhase(s, 'enter', BAL.enterTime);
+  const prev = s.foeIdx > 0 ? BAL.foes[s.foeIdx - 1].stage : null;
+  const stage = foeOf(s).stage;
+  if (prev && prev !== stage) {
+    setPhase(s, 'enter', BAL.stageEnterTime);
+    s.events.push({ t: 'stage', stage });
+  } else setPhase(s, 'enter', BAL.enterTime);
   s.events.push({ t: 'enter', idx: s.foeIdx });
 }
 
@@ -326,8 +332,10 @@ function resolveHit(s: State) {
   s.shape = Math.max(0, s.shape - dmg);
   s.counts[q]++;
   s.events.push({ t: 'hit', q, mult, dmg, combo: s.combo });
-  // 硬度表の物を越えた
-  for (const m of MATERIALS) if (m.hv > before && m.hv <= s.hv) s.events.push({ t: 'pass', id: m.id });
+  // 称号が上がった（1回で2つ上がったら、上のほうだけ知らせる）
+  let up = -1;
+  for (let i = 0; i < TITLES.length; i++) if (TITLES[i].hv > before && TITLES[i].hv <= s.hv) up = i;
+  if (up >= 0) s.events.push({ t: 'title', idx: up, first: TITLES[up].hv > s.best });
   // 相手より固くなっていたら、相手が折れる
   if (s.hv >= f.hv) {
     s.runBroke++;
@@ -346,13 +354,13 @@ function resolveHit(s: State) {
 }
 
 function endRun(s: State, cleared: boolean) {
-  const stage = MATERIAL_BY_ID[foeOf(s).id]?.stage ?? '食卓';
+  const stage = foeOf(s).stage;
   const r: RunResult = {
     hv: s.hv,
     prevBest: s.best,
     newBest: s.hv > s.best,
     cleared,
-    dish: cleared ? 'ダイヤモンドより 固く なりました' : crumbleDish(stage),
+    dish: cleared ? 'ダイヤモンドカッターまで 折りました' : STAGES[stage].dish,
     secs: s.runT,
     broke: s.runBroke,
     counts: { ...s.counts },

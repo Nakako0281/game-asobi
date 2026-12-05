@@ -117,51 +117,67 @@ export function drawFoe(p: Pen, id: string, x: number, y: number, t: number, rot
   c.translate(x, y);
   c.rotate(rot);
   switch (id) {
-    case 'pudding': {
-      // プリン（左側が当たる面）
-      p.poly([0, 0, 10, -54, 62, -54, 72, 0], { fill: '#f7d774', lw: 2.5 });
-      p.poly([10, -54, 14, -66, 58, -66, 62, -54], { fill: '#8a4b23', lw: 2.5 });
-      p.ellipse(36, 2, 40, 6, { fill: '#e9e2d0', lw: 2 });
-      eyes(p, 30, -30);
+    // ---- 食卓
+    case 'spoon': {
+      // スプーン（ふくらんだ背で叩く）
+      p.poly([10, -30, 120, -150, 128, -142, 18, -22], { fill: '#d8dde3', lw: 2.2 });
+      p.ellipse(0, -16, 22, 16, { fill: '#e4e8ec', lw: 2.5 });
+      p.ellipse(-6, -20, 8, 4, { fill: '#ffffff', stroke: 'none' });
+      eyes(p, 2, -14);
       break;
     }
-    case 'konnyaku': {
-      p.rect(-46, -46, 92, 46, { fill: '#8d8a86', lw: 2.5 }, 6);
-      for (let i = 0; i < 14; i++) p.dot(-38 + ((i * 37) % 80), -40 + ((i * 23) % 38), 1.6, '#4a4744');
-      eyes(p, 0, -24, '#f4f0e6');
-      break;
-    }
-    case 'kamaboko': {
-      p.rect(0, -10, 90, 12, { fill: '#d9b27c', lw: 2.4 }, 2);
-      p.ellipse(45, -10, 42, 40, { fill: '#f7f2ee', lw: 2.5 }, 0, Math.PI, Math.PI * 2);
-      p.ellipse(45, -10, 42, 40, { stroke: '#e58a9a', lw: 6 }, 0, Math.PI * 1.02, Math.PI * 1.98);
-      eyes(p, 45, -26);
-      break;
-    }
-    case 'eraser': {
-      p.rect(-40, -40, 80, 40, { fill: '#f4f4f2', lw: 2.5 }, 4);
-      p.rect(-12, -42, 46, 44, { fill: '#3f74c9', lw: 2.2 }, 2);
-      p.ctx.fillStyle = '#fff';
-      eyes(p, -26, -20);
-      break;
-    }
-    case 'cheese': {
-      p.poly([0, 0, 0, -50, 80, 0], { fill: '#f4cf47', lw: 2.5 });
-      p.circle(18, -14, 6, { fill: '#e3b52e', lw: 1.6 });
-      p.circle(36, -6, 4, { fill: '#e3b52e', lw: 1.6 });
-      eyes(p, 14, -30);
+    case 'fork': {
+      // フォーク（先で突く。先端が原点、右上にのびる）
+      p.poly([22, -30, 140, -130, 146, -123, 30, -22], { fill: '#d8dde3', lw: 2.2 });
+      p.poly([4, -10, 30, -40, 38, -30, 12, -2], { fill: '#d8dde3', lw: 2.2 });
+      for (let k = 0; k < 4; k++) {
+        const o = k * 5 - 7;
+        p.line(4 + o * 0.7, -10 + o * 0.7 + 4, -10 + o * 0.7, 4 + o * 0.7 + 4, { stroke: '#2b2f3a', lw: 2.2 });
+      }
       break;
     }
     case 'hashi': {
-      // 割り箸2本（先端が原点、右上にのびる）
-      for (const d of [-6, 6]) p.poly([0 + d * 0.2, d, 150, -120 + d * 1.6, 154, -114 + d * 1.6, 4 + d * 0.2, 6 + d], { fill: '#e2c18e', lw: 2.2 });
+      // お箸2本（先端が原点、右上にのびる）
+      for (const d of [-6, 6]) p.poly([0 + d * 0.2, d, 150, -120 + d * 1.6, 154, -114 + d * 1.6, 4 + d * 0.2, 6 + d], { fill: '#c0563a', lw: 2.2 });
       break;
     }
-    case 'omori': {
-      p.poly([-40, 0, -30, -46, 30, -46, 40, 0], { fill: '#6c6f76', lw: 2.5 });
-      p.ellipse(0, -54, 14, 10, { lw: 4, stroke: '#6c6f76' });
-      p.ellipse(0, -54, 14, 10, { lw: 2 });
-      textC(c, '1kg', 0, -22, '#e8e8e8', 14);
+    case 'shamoji': {
+      // しゃもじ（平らな面で叩く。ごはん粒つき）
+      p.rect(-7, -130, 14, 80, { fill: '#e8d3ad', lw: 2.2 }, 5);
+      p.ellipse(0, -28, 30, 30, { fill: '#f1e2c2', lw: 2.5 });
+      for (const [gx, gy] of [[-12, -14], [8, -10], [14, -30]]) p.ellipse(gx, gy, 4, 2.6, { fill: '#ffffff', lw: 1.2 });
+      eyes(p, 0, -34);
+      break;
+    }
+    case 'koppu': {
+      // 逆さのコップ（口で叩く）
+      p.poly([-40, 0, -30, -70, 30, -70, 40, 0], { fill: 'rgba(200,230,245,0.75)', lw: 2.5 });
+      p.line(-22, -60, -26, -10, { stroke: '#ffffff', lw: 3 });
+      break;
+    }
+    // ---- 台所
+    case 'otama': {
+      // おたま（丸い先で突く）
+      p.ellipse(0, -16, 24, 18, { fill: '#d8dde3', lw: 2.5 });
+      p.poly([16, -28, 140, -120, 146, -112, 22, -20], { fill: '#d8dde3', lw: 2.2 });
+      break;
+    }
+    case 'menbo': {
+      // めん棒（テーブルの上を転がってくる。左が当たる面）
+      const a = -t * 9;
+      p.rect(0, -30, 130, 28, { fill: '#e2c18e', lw: 2.5 }, 13);
+      for (let k = 0; k < 4; k++) {
+        const x = 20 + ((((a / (Math.PI * 2)) * 30 + k * 30) % 120) + 120) % 120;
+        p.line(x, -26, x - 4, -6, { stroke: '#c9a06a', lw: 1.6 });
+      }
+      p.rect(130, -22, 30, 12, { fill: '#c9a06a', lw: 2 }, 5);
+      eyes(p, 40, -16);
+      break;
+    }
+    case 'surikogi': {
+      // すりこぎ（丸い先で上から）
+      p.rect(-15, -150, 30, 146, { fill: '#d9b27c', lw: 2.5 }, 14);
+      p.line(-6, -140, -6, -20, { stroke: '#e8cfa0', lw: 3 });
       break;
     }
     case 'nabe': {
@@ -172,81 +188,60 @@ export function drawFoe(p: Pen, id: string, x: number, y: number, t: number, rot
       p.line(-50, -12, 50, -12, { stroke: '#e9eef3', lw: 3 });
       break;
     }
-    case 'jyuen': {
-      p.ellipse(30, -30, 30, 30, { fill: '#c58a4a', lw: 2.5 });
-      p.ellipse(30, -30, 22, 22, { stroke: '#9c6a34', lw: 1.6 });
-      textC(c, '10', 30, -30, '#7a4f24', 18);
+    case 'nikutataki': {
+      // 肉たたき（ぎざぎざの面で叩く）
+      const teeth: number[] = [-38, -10];
+      for (let k = 0; k < 8; k++) teeth.push(-38 + k * 9.5 + 4.75, 0, -38 + (k + 1) * 9.5, -10);
+      teeth.push(38, -46, -38, -46);
+      p.poly(teeth, { fill: '#b8bfc7', lw: 2.4 });
+      p.rect(-7, -150, 14, 106, { fill: '#5a3d2a', lw: 2.2 }, 5);
       break;
     }
-    case 'pan': {
-      // フライパンの底（平らな面で叩く）
-      p.ellipse(0, -14, 64, 14, { fill: '#2f3238', lw: 2.5 });
-      p.rect(60, -24, 90, 12, { fill: '#5a3d2a', lw: 2.2 }, 5);
-      p.ellipse(0, -18, 40, 6, { stroke: '#5a5d63', lw: 2 });
+    // ---- 豆腐工場
+    case 'tekkyu': {
+      // 鉄球（くさりで横から ぶつかる。左が当たる面）
+      p.line(40, -40, 150, -260, { stroke: '#5d6570', lw: 4 });
+      p.circle(40, -40, 40, { fill: '#4a4f58', lw: 2.6 });
+      p.ellipse(28, -54, 12, 7, { fill: '#7a808a', stroke: 'none' });
+      eyes(p, 40, -36, '#e8e8e8');
       break;
     }
-    case 'otama': {
-      // おたま（丸い先で突く）
-      p.ellipse(0, -16, 24, 18, { fill: '#d8dde3', lw: 2.5 });
-      p.poly([16, -28, 140, -120, 146, -112, 22, -20], { fill: '#d8dde3', lw: 2.2 });
+    case 'drill': {
+      // ドリル（回る先で突く。先端が原点、右上にのびる）
+      p.poly([0, 0, 44, -24, 26, -46], { fill: '#c9cfd6', lw: 2.4 });
+      for (let k = 0; k < 3; k++) {
+        const q = ((t * 3 + k / 3) % 1) * 0.8 + 0.1;
+        p.line(44 * q, -24 * q, 26 * q, -46 * q, { stroke: '#7d8590', lw: 2 });
+      }
+      p.poly([30, -30, 120, -110, 140, -90, 50, -10], { fill: '#e0a43a', lw: 2.5 });
+      p.rect(118, -128, 50, 40, { fill: '#3a3f48', lw: 2.4 }, 6);
       break;
     }
-    case 'ireba': {
-      // 入れ歯（左が当たる面）
-      p.ellipse(40, -22, 40, 24, { fill: '#f2a7b0', lw: 2.5 });
-      for (let i = 0; i < 6; i++) p.rect(8 + i * 11, -30, 10, 16, { fill: '#ffffff', lw: 1.6 }, 3);
-      p.dot(30, -40, 2.4);
-      p.dot(50, -40, 2.4);
+    case 'hammer': {
+      // ハンマー（上から）
+      p.rect(-8, -190, 16, 150, { fill: '#5a3d2a', lw: 2.4 }, 5);
+      p.rect(-46, -48, 92, 48, { fill: '#4a4f58', lw: 2.6 }, 4);
+      p.line(-40, -40, 40, -40, { stroke: '#7a808a', lw: 3 });
+      eyes(p, 0, -22, '#e8e8e8');
       break;
     }
-    case 'koppu': {
-      // 逆さのガラスのコップ（口で叩く）
-      p.poly([-40, 0, -30, -70, 30, -70, 40, 0], { fill: 'rgba(200,230,245,0.75)', lw: 2.5 });
-      p.line(-22, -60, -26, -10, { stroke: '#ffffff', lw: 3 });
-      break;
-    }
-    case 'quartz': {
-      // 水晶（とがった柱。下の面で叩く）
-      p.poly([-26, 0, -26, -60, 0, -86, 26, -60, 26, 0], { fill: '#eadff7', lw: 2.5 });
-      p.line(0, -86, 0, 0, { stroke: '#c9b6e6', lw: 1.6 });
-      p.line(-26, -60, 26, -60, { stroke: '#c9b6e6', lw: 1.6 });
-      eyes(p, 0, -34);
-      break;
-    }
-    case 'carbide': {
-      // 超硬合金のプレス機（上から押しつぶす）
+    case 'press': {
+      // プレス機（上から押しつぶす）
       p.rect(-70, -40, 140, 40, { fill: '#7d8590', lw: 2.6 }, 4);
       p.rect(-20, -220, 40, 182, { fill: '#a9b1ba', lw: 2.4 });
       p.rect(-80, -60, 160, 22, { fill: '#5d6570', lw: 2.4 }, 3);
       textC(c, 'PRESS', 0, -20, '#e8e8e8', 13);
       break;
     }
-    case 'sapphire': {
-      // サファイア（左が当たる面）
-      p.poly([0, -30, 20, -60, 60, -60, 80, -30, 40, 0], { fill: '#3f6fd8', lw: 2.5 });
-      p.poly([20, -60, 40, -30, 60, -60], { fill: '#6f97ec', lw: 1.6 });
-      p.line(0, -30, 80, -30, { stroke: '#a9c3f5', lw: 1.6 });
-      eyes(p, 40, -42, '#ffffff');
-      break;
-    }
-    case 'diamond': {
+    case 'cutter': {
       // ダイヤモンドカッター（回る刃。下の端で切る）
       const a = t * 12;
       p.ellipse(0, -70, 70, 70, { fill: '#d6dde4', lw: 2.6 });
-      for (let i = 0; i < 16; i++) {
-        const q = a + (i / 16) * Math.PI * 2;
+      for (let k = 0; k < 16; k++) {
+        const q = a + (k / 16) * Math.PI * 2;
         p.line(Math.cos(q) * 62, -70 + Math.sin(q) * 62, Math.cos(q) * 74, -70 + Math.sin(q) * 74, { stroke: '#8fd6f0', lw: 4 });
       }
       p.circle(0, -70, 14, { fill: '#5d6570', lw: 2.2 });
-      break;
-    }
-    case 'hocho': {
-      // 包丁（刃が下）
-      p.poly([-70, 0, 60, 0, 70, -10, 70, -46, -60, -46], { fill: '#dfe5ea', lw: 2.5 });
-      p.line(-60, -8, 60, -8, { stroke: '#ffffff', lw: 2 });
-      p.rect(70, -40, 70, 24, { fill: '#2b2f3a', lw: 2.4 }, 6);
-      p.dot(90, -28, 2.5, '#c9cfd6');
-      p.dot(120, -28, 2.5, '#c9cfd6');
       break;
     }
   }
@@ -270,26 +265,6 @@ function textC(c: CanvasRenderingContext2D, s: string, x: number, y: number, col
 }
 
 /** 相手の攻撃の形（当たる面の向き） */
-export const FOE_SIZE: Record<string, { w: number; h: number }> = {
-  pudding: { w: 72, h: 66 },
-  konnyaku: { w: 92, h: 46 },
-  kamaboko: { w: 90, h: 50 },
-  eraser: { w: 80, h: 42 },
-  cheese: { w: 80, h: 50 },
-  hashi: { w: 150, h: 120 },
-  omori: { w: 80, h: 64 },
-  nabe: { w: 140, h: 52 },
-  jyuen: { w: 60, h: 60 },
-  pan: { w: 150, h: 28 },
-  otama: { w: 140, h: 120 },
-  hocho: { w: 210, h: 46 },
-  ireba: { w: 80, h: 46 },
-  koppu: { w: 80, h: 70 },
-  quartz: { w: 52, h: 86 },
-  carbide: { w: 160, h: 60 },
-  sapphire: { w: 80, h: 60 },
-  diamond: { w: 148, h: 148 },
-};
 
 /** 薬味の絵（降ってくるとき・豆腐の上） */
 /**

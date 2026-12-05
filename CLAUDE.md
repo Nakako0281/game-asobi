@@ -11,7 +11,7 @@
 - archive/ : 終わったゲーム。参考に読むのはよいが、変更しない
   - archive/01_horita-ana : 『堀田さんちの穴』（M3で終了）。使い回せる部品は docs/lessons.md の最後の表
 - games/ : 作っているゲーム。ゲームごとのフォルダに、src・tools・tests・docs（企画、決定事項、プレイテストの記録）を置く
-  - games/02_tofu : 『豆腐、最強をめざす』（2本目。M1）。企画は games/02_tofu/docs/concept.md
+  - games/02_tofu : 『豆腐、最強をめざす』（2本目。M2）。企画は games/02_tofu/docs/concept.md
 
 ## ルール
 - オーナーの仕事は遊んで感想を言うこと。作業は全部AIがやる

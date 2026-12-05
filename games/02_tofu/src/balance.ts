@@ -1,6 +1,7 @@
 // バランスの数値と数式は、すべてこのファイルに置く。
 // ゲーム本体（logic.ts）と自動プレイBot（tools/bot.ts）の両方がここを使う。
 // M1：腕前だけで決まる版。毎回同じ豆腐・同じ条件で始まる（強化なし）。結果の硬さ = その回の腕前の点数
+// M2：相手を「その場所にいて叩いてくる物」にした（称号＝硬度表とは別。data/world.ts）
 
 /** 攻撃のしかた（見た目と、当たる面の向きが変わる） */
 export type Style = 'bump' | 'poke' | 'slam' | 'chop';
@@ -12,10 +13,15 @@ export type Style = 'bump' | 'poke' | 'slam' | 'chop';
  */
 export type Pattern = 'normal' | 'quick' | 'slow' | 'double' | 'triple' | 'feint';
 
+/** 場所（食卓 → 台所 → 豆腐工場） */
+export type StageId = 'table' | 'kitchen' | 'factory';
+
 export interface Foe {
-  /** data/materials.ts の id */
+  /** data/world.ts の FOE_NAME と、render/tofu.ts の絵の id */
   id: string;
-  /** 硬さ（ビッカース硬さ HV の目安）。豆腐がこれ以上固くなると、次に受けたときに相手が折れる */
+  /** いる場所 */
+  stage: StageId;
+  /** 相手の強さ（硬さの目安）。豆腐がこれ以上固くなると、次に受けたときに相手が折れる */
   hv: number;
   style: Style;
   /** 1回の攻撃で豆腐の「かたち」が減る量（くらったとき） */
@@ -54,6 +60,8 @@ export const BAL = {
   // 間合い：攻撃のあと、次にふりかぶるまでの秒数（この範囲でランダム）
   rest: [0.35, 1.1] as [number, number],
   enterTime: 0.6,
+  // 場所が変わるときは、豆腐が運ばれていく演出のぶん長く待つ
+  stageEnterTime: 1.8,
   breakTime: 0.8,
   // 攻撃の型ごとの、ふりかぶる時間の倍率と、連続攻撃の間（秒）
   pattern: {
@@ -78,29 +86,27 @@ export const BAL = {
     },
   },
 
-  // 相手の並び（やわらかい順）。進むほど速く、攻撃の型も増える（相手ごとにクセがある）
+  // 相手の並び（弱い順）。進むほど速く、攻撃の型も増える（相手ごとにクセがある）
+  // 場所の切れ目は称号に合わせた：食卓＝豆腐の前半、台所＝豆腐の後半、豆腐工場＝豆腐ですらない段
   foes: [
     // 食卓：ゆっくり。リズムをおぼえる
-    { id: 'pudding', hv: 0.004, style: 'bump', dmg: 18, windup: 1.0, patterns: { normal: 3, slow: 1 } },
-    { id: 'konnyaku', hv: 0.012, style: 'slam', dmg: 20, windup: 0.95, patterns: { normal: 3, slow: 1, quick: 1 } },
-    { id: 'kamaboko', hv: 0.035, style: 'bump', dmg: 20, windup: 0.9, patterns: { normal: 2, quick: 1, double: 1 } },
-    { id: 'eraser', hv: 0.1, style: 'slam', dmg: 22, windup: 0.85, patterns: { normal: 2, slow: 1, double: 1 } },
-    { id: 'cheese', hv: 0.3, style: 'bump', dmg: 22, windup: 0.8, patterns: { normal: 2, quick: 1, double: 1, feint: 1 } },
-    { id: 'hashi', hv: 1.5, style: 'poke', dmg: 26, windup: 0.75, patterns: { double: 2, triple: 1, quick: 1 } },
-    // 台所：金属になる。フェイントと連続が増える
-    { id: 'omori', hv: 5, style: 'slam', dmg: 26, windup: 0.85, patterns: { slow: 2, normal: 1, feint: 1 } },
-    { id: 'nabe', hv: 20, style: 'slam', dmg: 28, windup: 0.75, patterns: { normal: 1, double: 1, feint: 1, slow: 1 } },
-    { id: 'jyuen', hv: 60, style: 'bump', dmg: 28, windup: 0.6, patterns: { quick: 2, double: 1, triple: 1 } },
-    { id: 'pan', hv: 120, style: 'slam', dmg: 30, windup: 0.7, patterns: { normal: 1, slow: 1, feint: 1, double: 1 } },
-    { id: 'otama', hv: 200, style: 'poke', dmg: 30, windup: 0.62, patterns: { double: 2, triple: 1, feint: 1 } },
-    { id: 'ireba', hv: 350, style: 'bump', dmg: 32, windup: 0.55, patterns: { triple: 2, quick: 1, double: 1 } },
-    { id: 'koppu', hv: 550, style: 'slam', dmg: 32, windup: 0.6, patterns: { feint: 2, slow: 1, double: 1 } },
-    { id: 'hocho', hv: 600, style: 'chop', dmg: 36, windup: 0.55, patterns: { double: 1, triple: 1, feint: 1, quick: 1 } },
-    // 豆腐工場：いちばん速い
-    { id: 'quartz', hv: 1100, style: 'slam', dmg: 36, windup: 0.5, patterns: { quick: 1, triple: 1, feint: 1, slow: 1 } },
-    { id: 'carbide', hv: 1800, style: 'slam', dmg: 40, windup: 0.6, patterns: { slow: 2, feint: 1, double: 1, triple: 1 } },
-    { id: 'sapphire', hv: 2200, style: 'bump', dmg: 40, windup: 0.45, patterns: { quick: 2, triple: 2, feint: 1 } },
-    { id: 'diamond', hv: 10000, style: 'chop', dmg: 45, windup: 0.45, patterns: { triple: 2, feint: 2, quick: 1, slow: 1 } },
+    { id: 'spoon', stage: 'table', hv: 0.004, style: 'slam', dmg: 18, windup: 1.0, patterns: { normal: 3, slow: 1 } },
+    { id: 'fork', stage: 'table', hv: 0.009, style: 'poke', dmg: 20, windup: 0.95, patterns: { normal: 3, slow: 1, quick: 1 } },
+    { id: 'hashi', stage: 'table', hv: 0.018, style: 'poke', dmg: 20, windup: 0.9, patterns: { normal: 2, quick: 1, double: 1 } },
+    { id: 'shamoji', stage: 'table', hv: 0.035, style: 'slam', dmg: 22, windup: 0.85, patterns: { normal: 2, slow: 1, double: 1 } },
+    { id: 'koppu', stage: 'table', hv: 0.07, style: 'slam', dmg: 22, windup: 0.8, patterns: { normal: 2, quick: 1, double: 1, feint: 1 } },
+    // 台所：フェイントと連続が増える
+    { id: 'otama', stage: 'kitchen', hv: 0.13, style: 'poke', dmg: 24, windup: 0.8, patterns: { normal: 1, double: 2, quick: 1 } },
+    { id: 'menbo', stage: 'kitchen', hv: 0.25, style: 'bump', dmg: 24, windup: 0.85, patterns: { slow: 2, normal: 1, feint: 1 } },
+    { id: 'surikogi', stage: 'kitchen', hv: 0.5, style: 'slam', dmg: 26, windup: 0.8, patterns: { normal: 1, double: 1, feint: 1, slow: 1 } },
+    { id: 'nabe', stage: 'kitchen', hv: 1.0, style: 'slam', dmg: 26, windup: 0.75, patterns: { normal: 1, quick: 1, double: 1, triple: 1 } },
+    { id: 'nikutataki', stage: 'kitchen', hv: 2.5, style: 'slam', dmg: 28, windup: 0.7, patterns: { normal: 1, slow: 1, feint: 1, double: 1 } },
+    // 豆腐工場：機械。いちばん速い
+    { id: 'tekkyu', stage: 'factory', hv: 15, style: 'bump', dmg: 30, windup: 0.7, patterns: { normal: 1, double: 1, slow: 1 } },
+    { id: 'drill', stage: 'factory', hv: 80, style: 'poke', dmg: 34, windup: 0.55, patterns: { triple: 2, quick: 1, double: 1 } },
+    { id: 'hammer', stage: 'factory', hv: 400, style: 'slam', dmg: 36, windup: 0.55, patterns: { feint: 2, slow: 1, double: 1, quick: 1 } },
+    { id: 'press', stage: 'factory', hv: 1800, style: 'slam', dmg: 40, windup: 0.6, patterns: { slow: 2, feint: 1, double: 1, triple: 1 } },
+    { id: 'cutter', stage: 'factory', hv: 10000, style: 'chop', dmg: 45, windup: 0.45, patterns: { triple: 2, feint: 2, quick: 1, slow: 1 } },
   ] as Foe[],
 };
 

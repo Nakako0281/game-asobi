@@ -1,9 +1,10 @@
 // 画面・入力・演出。ルールは logic.ts、数値は balance.ts
 // M1：強化なし。点数（崩れたときの硬さ）は腕前だけで決まる。コンボ、薬味、攻撃のリズムの変化
+// M2：称号（○○豆腐 → 豆腐ですらない）と相手を分けた。場所（食卓 → 台所 → 豆腐工場）が変わる
 // 手応え（ぷるん、ぎゅっ、ポキッ、音、揺れ、ヒットストップ）は最初の版から入れる（docs/lessons.md）
 import { Sfx } from './audio';
-import { BAL, type ToppingKind } from './balance';
-import { MATERIALS, MATERIAL_BY_ID, TOPPING_NAME, materialAtOrBelow, toppingLine } from './data/materials';
+import { BAL, type StageId, type ToppingKind } from './balance';
+import { FIRST_NOT_TOFU, FOE_NAME, STAGES, TITLES, TOPPING_NAME, titleAt, titleIdx, titleWord, toppingLine } from './data/world';
 import { hvText, times } from './format';
 import { type GameEvent, type State, catchTopping, drain, foeOf, newState, press, startRun, step } from './logic';
 import { INK, Pen, paperPattern } from './render/pen';
@@ -14,8 +15,6 @@ const W = 390;
 const FONT = '"Klee One", "Hiragino Maru Gothic ProN", "Yu Gothic", "Meiryo", sans-serif';
 const AMBER = '#f2b544';
 const CREAM = '#fbf6e9';
-const WALL = '#dfeee6';
-const TABLE = '#c99a62';
 const LOG_MIN = Math.log10(0.001);
 const LOG_MAX = Math.log10(20000);
 
@@ -70,7 +69,10 @@ export class Game {
   // 演出
   private particles: Particle[] = [];
   private pops: Pop[] = [];
-  private banner: { title: string; sub: string; col: string; life: number } | null = null;
+  private banner: { title: string; sub: string; col: string; life: number; prio: number } | null = null;
+  private bannerQ: { title: string; sub: string; col: string; prio: number }[] = []; // 大事な帯は、ほかの帯で消さずに順番に出す
+  private stageFrom: StageId | null = null; // 場所が変わる途中（前の場所）
+  private stageT = 0;
   private shake = 0;
   private flash = 0;
   private stop = 0; // ヒットストップ（当たった瞬間に一瞬止める）
@@ -191,11 +193,30 @@ export class Game {
     const s = this.s;
     const T = this.T;
     switch (e.t) {
-      case 'enter': {
-        const m = MATERIAL_BY_ID[foeOf(s).id];
-        if (e.idx === 6) this.showBanner('台所に 来た', '相手が 金属に なる', '#7aa6c2');
-        if (e.idx === 14) this.showBanner('豆腐工場に 来た', 'いちばん 速い', '#8a7ab8');
-        this.pops.push({ x: 230, y: T.tableY - 250, text: `VS ${m.name}`, col: INK, size: 20, life: 1.2, max: 1.2 });
+      case 'enter':
+        this.pops.push({ x: 230, y: T.tableY - 250, text: `VS ${FOE_NAME[foeOf(s).id]}`, col: INK, size: 20, life: 1.2, max: 1.2 });
+        break;
+      case 'stage': {
+        // 豆腐が次の場所へ運ばれる（部屋が横にすべる）
+        this.stageFrom = BAL.foes[s.foeIdx - 1].stage;
+        this.stageT = 0;
+        this.sfx.whoosh(0.8);
+        const st = STAGES[e.stage];
+        this.showBanner(`${st.name}に 運ばれた`, st.sub, e.stage === 'kitchen' ? '#7aa6c2' : '#6a6f7a', 1.5);
+        break;
+      }
+      case 'title': {
+        // 称号が上がった。豆腐ですらなくなった瞬間がいちばん大きい
+        const t = TITLES[e.idx];
+        if (e.idx === FIRST_NOT_TOFU) {
+          this.showBanner('豆腐ですら なくなった', `${t.name}くらい 固い`, '#8a5ab8', 2);
+          this.flash = 0.5;
+          this.shake = 0.5;
+          this.sfx.result(true);
+        } else {
+          this.showBanner(t.tofu ? `${t.name}に なった！` : `${t.name}くらい 固くなった！`, e.first ? 'はじめて！' : '', '#3b8a4a', 1);
+          this.sfx.result(false);
+        }
         break;
       }
       case 'windup':
@@ -271,14 +292,6 @@ export class Game {
           this.particles.push({ x: T.x + rnd(-T.w / 2, T.w / 2), y: top + rnd(0, T.h * 0.6), vx: rnd(-220, 220), vy: rnd(-380, -80), life: rnd(0.5, 0.9), max: 0.9, col: pickArr(['#bfe3f5', '#e6f6ff', '#9ccfe8']), r: rnd(2, 4.5), g: 900 });
         break;
       }
-      case 'pass': {
-        const m = MATERIAL_BY_ID[e.id];
-        if (m && m.id !== foeOf(s).id) {
-          this.sfx.pass();
-          this.pops.push({ x: 200, y: T.tableY - 300, text: `${m.name}より 固くなった`, col: '#3b6b4a', size: 16, life: 1.4, max: 1.4 });
-        }
-        break;
-      }
       case 'break': {
         const f = BAL.foes[e.idx];
         const pos = this.foePos(true);
@@ -288,8 +301,7 @@ export class Game {
         this.flash = 0.35;
         this.stop = 0.09;
         this.setFace('shine', 0.8);
-        const m = MATERIAL_BY_ID[f.id];
-        this.showBanner(`${m.name}が 折れた！`, '', '#e0702c');
+        this.pops.push({ x: 240, y: T.tableY - 280, text: `${FOE_NAME[f.id]}が 折れた！`, col: '#e0702c', size: 22, life: 1.2, max: 1.2 });
         for (let i = 0; i < 30; i++)
           this.particles.push({ x: pos.x + rnd(-30, 30), y: pos.y + rnd(-30, 10), vx: rnd(-300, 300), vy: rnd(-420, -60), life: rnd(0.6, 1.1), max: 1.1, col: pickArr(['#fff3b0', AMBER, '#ffffff']), r: rnd(2, 4), g: 700 });
         break;
@@ -312,8 +324,20 @@ export class Game {
     this.faceT = t;
   }
 
-  private showBanner(title: string, sub: string, col: string) {
-    this.banner = { title, sub, col, life: 1.6 };
+  /** 帯を出す。prio の高い帯が出ている間は、あとから来た帯を待たせる */
+  private showBanner(title: string, sub: string, col: string, prio = 0) {
+    if (this.banner && this.banner.prio > prio) {
+      this.bannerQ.push({ title, sub, col, prio });
+      return;
+    }
+    if (this.banner && this.banner.prio >= 1 && prio >= 1) {
+      // 待っている称号の帯は、新しいほうだけ残す（一気に何段も上がったとき）
+      if (prio === 1) this.bannerQ = this.bannerQ.filter((b) => b.prio !== 1);
+      this.bannerQ.push({ title, sub, col, prio });
+      if (this.banner.life > 0.9) this.banner.life = 0.9; // 次が待っているので早めに下げる
+      return;
+    }
+    this.banner = { title, sub, col, prio, life: 1.6 };
   }
 
   private updateFx(dt: number) {
@@ -329,7 +353,11 @@ export class Game {
       q.y -= 30 * dt;
     }
     this.pops = this.pops.filter((q) => q.life > 0);
-    if (this.banner && (this.banner.life -= dt) <= 0) this.banner = null;
+    if (this.banner && (this.banner.life -= dt) <= 0) {
+      const n = this.bannerQ.shift();
+      this.banner = n ? { ...n, life: 1.6 } : null;
+    }
+    if (this.stageFrom && (this.stageT += dt) >= 1.3) this.stageFrom = null;
     this.shake = Math.max(0, this.shake - dt * 2.5);
     this.flash = Math.max(0, this.flash - dt * 2.5);
     this.hvPop = Math.max(0, this.hvPop - dt * 3);
@@ -367,21 +395,24 @@ export class Game {
     this.foeBreak = null;
     this.fly = null;
     this.sway = 0;
+    this.stageFrom = null;
+    this.banner = null;
+    this.bannerQ = [];
     this.particles = [];
     this.pops = [];
     this.sy = 0.7;
     this.syV = 4;
-    const m = MATERIAL_BY_ID[foeOf(this.s).id];
-    this.pops.push({ x: 230, y: this.T.tableY - 250, text: `VS ${m.name}`, col: INK, size: 20, life: 1.2, max: 1.2 });
+    this.pops.push({ x: 230, y: this.T.tableY - 250, text: `VS ${FOE_NAME[foeOf(this.s).id]}`, col: INK, size: 20, life: 1.2, max: 1.2 });
   }
 
   private share() {
     const r = this.s.last;
     if (!r) return;
-    const m = materialAtOrBelow(r.hv);
+    const t = titleAt(r.hv);
     const tl = toppingLine(r.toppings);
     const tp = tl ? `（${tl}）` : '';
-    const text = `豆腐を鍛えたら「${m.name}」くらい固くなった${tp}。硬さ ${hvText(r.hv)} HV・最大コンボ ${r.maxCombo}\n#豆腐最強をめざす`;
+    const head = t.tofu ? `豆腐を鍛えたら「${t.name}」になった${tp}。` : `豆腐を鍛えたら「${t.name}」くらい固くなった${tp}。もう豆腐ですらない。`;
+    const text = `${head}硬さ ${hvText(r.hv)} HV・最大コンボ ${r.maxCombo}\n#豆腐最強をめざす`;
     const nav = navigator as Navigator & { share?: (d: { text: string }) => Promise<void> };
     if (nav.share) nav.share({ text }).catch(() => {});
     else window.open('https://x.com/intent/post?text=' + encodeURIComponent(text), '_blank');
@@ -397,7 +428,7 @@ export class Game {
     this.btns = [];
     c.save();
     if (this.shake > 0) c.translate(rnd(-1, 1) * this.shake * 10, rnd(-1, 1) * this.shake * 10);
-    this.drawRoom();
+    this.drawRoomScene();
     if (this.screen === 'title') this.drawTitle();
     else if (this.screen === 'fight') this.drawFight();
     else this.drawResult();
@@ -431,43 +462,130 @@ export class Game {
     });
   }
 
-  /** 部屋（壁とテーブル）。どの画面でも後ろに出す */
-  private drawRoom() {
+  /** いまの場所（タイトルは食卓、戦いと結果は相手のいる場所） */
+  private get stage(): StageId {
+    return this.screen === 'title' ? 'table' : foeOf(this.s).stage;
+  }
+
+  /** 部屋（壁と台）。どの画面でも後ろに出す。場所が変わる途中は、前の部屋が左へ流れていく */
+  private drawRoomScene() {
+    const c = this.ctx;
+    if (this.stageFrom) {
+      const k = ease(this.stageT / 1.1);
+      c.save();
+      c.translate(-k * W, 0);
+      this.drawRoom(this.stageFrom);
+      c.restore();
+      c.save();
+      c.translate((1 - k) * W, 0);
+      this.drawRoom(this.stage);
+      c.restore();
+    } else this.drawRoom(this.stage);
+    if (this.paper) {
+      c.fillStyle = this.paper;
+      c.fillRect(0, 0, W, this.H);
+    }
+  }
+
+  private drawRoom(st: StageId) {
     const c = this.ctx;
     const p = this.pen;
     const H = this.H;
     const ty = this.T.tableY;
-    c.fillStyle = WALL;
-    c.fillRect(0, 0, W, H);
-    // 壁のタイル
-    c.strokeStyle = 'rgba(43,47,58,0.08)';
+    const hline = (y: number, x0 = 0, x1 = W) => {
+      c.beginPath();
+      c.moveTo(x0, y);
+      c.lineTo(x1, y);
+      c.stroke();
+    };
+    const vline = (x: number, y0 = 0, y1 = ty) => {
+      c.beginPath();
+      c.moveTo(x, y0);
+      c.lineTo(x, y1);
+      c.stroke();
+    };
     c.lineWidth = 1;
-    for (let y = 30; y < ty; y += 36) {
-      c.beginPath();
-      c.moveTo(0, y);
-      c.lineTo(W, y);
-      c.stroke();
-    }
-    for (let x = 18; x < W; x += 36) {
-      c.beginPath();
-      c.moveTo(x, 0);
-      c.lineTo(x, ty);
-      c.stroke();
-    }
-    // テーブル
-    c.fillStyle = TABLE;
-    c.fillRect(0, ty, W, H - ty);
-    p.line(-10, ty, W + 10, ty, { lw: 3 });
-    c.strokeStyle = 'rgba(90,60,30,0.18)';
-    for (let i = 0; i < 6; i++) {
-      c.beginPath();
-      c.moveTo(0, ty + 20 + i * 34);
-      c.bezierCurveTo(120, ty + 14 + i * 34, 260, ty + 30 + i * 34, W, ty + 22 + i * 34);
-      c.stroke();
-    }
-    if (this.paper) {
-      c.fillStyle = this.paper;
-      c.fillRect(0, 0, W, H);
+    if (st === 'table') {
+      // 食卓：しま模様の壁紙と、木のテーブル
+      c.fillStyle = '#f3e7d3';
+      c.fillRect(0, 0, W, ty);
+      c.fillStyle = 'rgba(200,150,100,0.13)';
+      for (let x = 0; x < W; x += 30) c.fillRect(x, 0, 12, ty);
+      // 窓
+      p.rect(250, 165, 110, 80, { fill: '#cfe6f2', lw: 2.4 }, 4);
+      p.line(305, 165, 305, 245, { lw: 2 });
+      p.line(250, 205, 360, 205, { lw: 2 });
+      c.fillStyle = '#c99a62';
+      c.fillRect(0, ty, W, H - ty);
+      c.strokeStyle = 'rgba(90,60,30,0.18)';
+      for (let i = 0; i < 6; i++) {
+        c.beginPath();
+        c.moveTo(0, ty + 20 + i * 34);
+        c.bezierCurveTo(120, ty + 14 + i * 34, 260, ty + 30 + i * 34, W, ty + 22 + i * 34);
+        c.stroke();
+      }
+      p.line(-10, ty, W + 10, ty, { lw: 3 });
+    } else if (st === 'kitchen') {
+      // 台所：タイルの壁と、ステンレスの台。上に換気扇
+      c.fillStyle = '#dfeee6';
+      c.fillRect(0, 0, W, ty);
+      c.strokeStyle = 'rgba(43,47,58,0.1)';
+      for (let y = 30; y < ty; y += 30) hline(y);
+      for (let x = 15; x < W; x += 30) vline(x);
+      p.rect(260, 165, 90, 70, { fill: '#eef2f4', lw: 2.4 }, 6);
+      p.circle(305, 200, 24, { fill: '#c9d0d6', lw: 2 });
+      const a = this.time * 6;
+      for (let i = 0; i < 3; i++) {
+        const q = a + (i / 3) * Math.PI * 2;
+        p.line(305, 200, 305 + Math.cos(q) * 20, 200 + Math.sin(q) * 20, { stroke: '#7d8590', lw: 3 });
+      }
+      c.fillStyle = '#c9ced4';
+      c.fillRect(0, ty, W, H - ty);
+      c.fillStyle = '#e3e7ea';
+      c.fillRect(0, ty, W, 16);
+      c.strokeStyle = 'rgba(43,47,58,0.12)';
+      for (let x = 40; x < W; x += 80) vline(x, ty + 30, H);
+      p.line(-10, ty, W + 10, ty, { lw: 3 });
+      p.line(-10, ty + 16, W + 10, ty + 16, { lw: 2 });
+    } else {
+      // 豆腐工場：鉄の壁と、ベルトコンベア
+      c.fillStyle = '#6b7380';
+      c.fillRect(0, 0, W, ty);
+      c.strokeStyle = 'rgba(20,24,30,0.35)';
+      for (let x = 0; x < W; x += 78) vline(x);
+      hline(ty * 0.45);
+      c.fillStyle = 'rgba(20,24,30,0.35)';
+      for (let x = 0; x < W; x += 78)
+        for (const y of [12, ty * 0.45 - 10, ty * 0.45 + 10, ty - 12]) {
+          c.beginPath();
+          c.arc(x + 8, y, 2.2, 0, Math.PI * 2);
+          c.arc(x + 70, y, 2.2, 0, Math.PI * 2);
+          c.fill();
+        }
+      // 「豆腐」の看板
+      p.rect(250, 180, 100, 46, { fill: '#f2e6c8', lw: 2.4 }, 4);
+      this.text('豆腐', 300, 204, 22, '#2b2f3a', 'center');
+      // コンベア
+      c.fillStyle = '#3e434c';
+      c.fillRect(0, ty, W, H - ty);
+      c.fillStyle = '#2f333a';
+      c.fillRect(0, ty, W, 22);
+      const off = (this.time * 40) % 40;
+      c.strokeStyle = 'rgba(255,255,255,0.12)';
+      c.lineWidth = 2;
+      for (let x = -off; x < W; x += 40) vline(x, ty + 2, ty + 20);
+      for (let x = 20; x < W; x += 60) p.circle(x, ty + 40, 12, { fill: '#5d6570', lw: 2 });
+      // 黄色と黒のしま
+      for (let x = -20; x < W; x += 28) {
+        c.fillStyle = '#e8c33a';
+        c.beginPath();
+        c.moveTo(x, ty + 62);
+        c.lineTo(x + 14, ty + 62);
+        c.lineTo(x + 26, ty + 74);
+        c.lineTo(x + 12, ty + 74);
+        c.fill();
+      }
+      p.line(-10, ty, W + 10, ty, { lw: 3 });
     }
   }
 
@@ -483,7 +601,7 @@ export class Game {
     p.rect(W / 2 - 90, T.y - 4, 180, 14, { fill: '#e8d3ad', lw: 2.4 }, 4);
     const wob = 1 + Math.sin(this.time * 3) * 0.03;
     drawTofu(p, { x: W / 2, y: T.y - 4, w: T.w, h: T.h, sy: wob * this.sy, hard: hardK(this.s.best || this.s.hv), cracks: 0, face: this.face, t: this.time });
-    if (this.s.best > 0) this.text(`最高：${materialAtOrBelow(this.s.best).name}くらい（${hvText(this.s.best)}）`, W / 2, T.tableY + 40, 15, INK, 'center');
+    if (this.s.best > 0) this.text(`最高：${titleWord(titleAt(this.s.best))}（${hvText(this.s.best)} HV）`, W / 2, T.tableY + 40, 15, INK, 'center');
     this.button(W / 2 - 110, T.tableY + 70, 220, 60, 'はじめる', () => {
       this.sfx.unlock();
       this.hasSave = true;
@@ -496,7 +614,7 @@ export class Game {
         this.s = newState((Math.random() * 1e9) | 0);
         this.hasSave = false;
       });
-    this.text('M1 試作版 ・ 音が出ます', W / 2, H - 24, 12, '#6a5a4a', 'center');
+    this.text('M2 試作版 ・ 音が出ます', W / 2, H - 24, 12, '#6a5a4a', 'center');
   }
 
   // ---- 戦い
@@ -649,13 +767,13 @@ export class Game {
       }
     }
     // ---- 上：硬さ
-    const curM = materialAtOrBelow(this.hvShown);
+    const curT = titleAt(this.hvShown);
     p.rect(10, 8, 300, 74, { fill: CREAM, lw: 2.4 }, 10);
     this.text('硬さ', 24, 26, 13, '#6a6a6a');
     const sz = 30 + this.hvPop * 8;
     this.text(hvText(this.hvShown), 62, 46, sz, this.hvPop > 0.3 ? '#e0702c' : INK);
     this.text('HV', 62 + this.measure(hvText(this.hvShown), sz) + 6, 50, 13, '#6a6a6a');
-    this.text(`${curM.name}くらい`, 24, 70, 13, '#3b6b4a');
+    this.text(titleWord(curT), 24, 70, 14, curT.tofu ? '#3b6b4a' : '#8a5ab8');
     if (s.combo >= 2) {
       const cs = 15 + this.comboPulse * 6;
       this.text(`コンボ ${s.combo}`, 296, 70, cs, s.combo >= 5 ? '#e0702c' : '#7a5a2a', 'right');
@@ -665,10 +783,9 @@ export class Game {
     // ---- 相手の名前と、あと何倍か
     if (s.phase === 'fight') {
       const f = foeOf(s);
-      const m = MATERIAL_BY_ID[f.id];
       const need = f.hv / s.hv;
       p.rect(W - 206, 92, 196, 50, { fill: 'rgba(251,246,233,0.9)', lw: 2 }, 8);
-      this.text(`${m.name}（${hvText(f.hv)}）`, W - 196, 108, 14, INK);
+      this.text(FOE_NAME[f.id], W - 196, 108, 14, INK);
       this.text(need > 1 ? `折るまで あと ${times(need)}` : 'もう 折れる！', W - 196, 128, 13, need > 1 ? '#6a6a6a' : '#e0702c');
     }
     // ---- 下：かたち
@@ -695,15 +812,19 @@ export class Game {
     const cur = Math.log10(hv);
     c.save();
     let lastLabel = 1e9;
-    for (const m of MATERIALS) {
+    // まだ届いたことのない称号は「？？？」（次は何になるのか、が楽しみになるように）
+    const known = Math.max(this.s.best, hv);
+    for (const m of TITLES) {
+      if (m.hv <= 0) continue;
       const my = yOf(m.hv);
       const passed = m.hv <= hv;
       p.line(x + 9, my, x + 14, my, { stroke: passed ? '#3b6b4a' : '#9a9a9a', lw: 1.6 });
       const dist = Math.log10(m.hv) - cur;
       if (dist > -0.8 && dist < 1.6 && lastLabel - my >= 13) {
         lastLabel = my;
-        c.globalAlpha = dist < 0 ? 0.55 : 1;
-        this.text(m.name.length > 7 ? m.name.slice(0, 7) + '…' : m.name, x + 18, my, 10, passed ? '#3b6b4a' : '#4a4a4a', 'left');
+        c.globalAlpha = dist < 0 ? 0.6 : 1;
+        const name = m.hv <= known ? m.name : '？？？';
+        this.text(name.length > 7 ? name.slice(0, 7) + '…' : name, x + 18, my, 10, passed ? '#3b6b4a' : '#4a4a4a', 'left', CREAM);
         c.globalAlpha = 1;
       }
     }
@@ -728,23 +849,28 @@ export class Game {
     c.fillStyle = 'rgba(43,47,58,0.35)';
     c.fillRect(0, 0, W, H);
     p.rect(14, 46, W - 28, H - 66, { fill: CREAM, lw: 3 }, 14);
-    const m = materialAtOrBelow(r.hv);
+    const reach = titleIdx(r.hv);
+    const t = TITLES[reach];
     this.text(r.dish, W / 2, 74, 15, '#6a6a6a', 'center');
-    this.text(`${m.name}くらい`, W / 2, 106, m.name.length > 9 ? 21 : 26, INK, 'center');
-    this.text('固い豆腐に なった！', W / 2, 138, 20, INK, 'center');
+    if (t.tofu) {
+      this.text(t.name, W / 2, 106, 28, INK, 'center');
+      this.text('に なった！', W / 2, 138, 20, INK, 'center');
+    } else {
+      this.text(`${t.name}くらい 固い`, W / 2, 106, t.name.length > 6 ? 22 : 26, '#6a3a98', 'center');
+      this.text('もう 豆腐ですらない', W / 2, 138, 18, INK, 'center');
+    }
     const tpl = toppingLine(r.toppings);
     this.text(`硬さ ${hvText(r.hv)} HV${tpl ? ' ・ ' + tpl : ''}`, W / 2, 166, tpl.length > 16 ? 12 : 14, '#3b6b4a', 'center');
     if (r.newBest && r.prevBest > 0) {
       p.rect(W - 120, 150, 92, 26, { fill: '#e07a5f', lw: 2 }, 6);
       this.text('最高記録！', W - 74, 163, 14, '#fff', 'center');
     }
-    // 硬度表：下からやわらかい順。いまの豆腐の位置まで、印が上がっていく
-    const list = MATERIALS;
+    // 称号の表：下からやわらかい順。いまの段まで、印が上がっていく。届いたことのない段は「？？？」
+    const list = TITLES;
     const top = 190;
     const bottom = H - 170;
-    const row = Math.min(24, (bottom - top) / list.length);
-    const reach = list.indexOf(m);
-    const bestIdx = list.indexOf(materialAtOrBelow(Math.max(s.best, r.hv)));
+    const row = Math.min(26, (bottom - top) / list.length);
+    const bestIdx = titleIdx(Math.max(s.best, r.hv));
     const anim = clamp(this.resultT / 1.6, 0, 1);
     const markIdx = Math.round(ease(anim) * reach);
     if (markIdx !== this.lastTick) {
@@ -755,15 +881,22 @@ export class Game {
     for (let i = 0; i < list.length; i++) {
       const it = list[i];
       const y = bottom - i * row;
-      const hidden = i > bestIdx + 2;
+      const hidden = i > bestIdx;
       const here = i === markIdx;
+      // 豆腐とそうでない段の境目（見たことがある人にだけ）
+      if (i === FIRST_NOT_TOFU && !hidden) {
+        c.save();
+        c.setLineDash([4, 4]);
+        p.line(40, y + row / 2, W - 40, y + row / 2, { stroke: '#8a5ab8', lw: 1.4 });
+        c.restore();
+        this.text('ここから 豆腐じゃない', W - 44, y + row / 2 + 1, 10, '#8a5ab8', 'right', CREAM);
+      }
       if (here) p.rect(40, y - row / 2 + 1, W - 80, row - 2, { fill: '#ffe29a', lw: 2 }, 6);
       const col = i <= markIdx ? INK : hidden ? '#b8b0a0' : '#8a8478';
       this.text(hidden ? '？？？' : it.name, 64, y, 13, col);
-      this.text(hidden ? '' : hvText(it.hv), W - 60, y, 12, col, 'right');
-      if (here) {
-        p.rect(44, y - 7, 14, 11, { fill: '#fff', lw: 1.8 }, 2);
-      }
+      // 硬さの数字は、豆腐でない段だけ（豆腐の段はゲーム用に置いた値なので出さない）
+      if (!hidden && !it.tofu) this.text(hvText(it.hv), W - 60, y, 12, col, 'right');
+      if (here) p.rect(44, y - 7, 14, 11, { fill: '#fff', lw: 1.8 }, 2);
     }
     this.text('↑ 固い', 30, top - 4, 11, '#8a8478');
     // ふりかえり（数字だけ）
