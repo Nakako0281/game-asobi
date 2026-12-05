@@ -9,23 +9,23 @@ export const BAL = {
 
   // 体力（水筒）：掘っているあいだ毎秒1減る。0になったら その日はおしまい（ゲームオーバー。お金と強化は残る）
   // 体力 = base + perLv × Lv。強化の値段 = cost0 × costR^Lv。tierEvery Lv ごとに入れ物が大きくなる（見た目だけ）
-  bottle: { base: 20, perLv: 3, cost0: 30, costR: 1.5, tierEvery: 5 },
+  bottle: { base: 19, perLv: 3, cost0: 90, costR: 1.66, tierEvery: 5 },
 
   // 地層（ステージ）の硬さ H と土代 M のカーブを決めるつまみ。
   //   地層の中では、上端→下端で H が F 倍、M が G 倍になる
   //   強化（10Lvごとの大きな倍率）が F を十分に上回るようにして、岩盤の前では入ったときの8倍以上の速さで掘れるようにする（tests/fun.test.ts）
   //   次の地層に入ると H が J 倍、M が K 倍に一気に上がる（ノコギリ型：境目でまた硬くなる）
   //   M0 の反省：F を大きくして力の伸びに硬さを合わせると、何度強化しても「1振り数cm」のままで、強くなった実感がなかった
-  //   値は tools/tune.ts の探索結果を丸めたもの（2026-12-05 M2：差し入れ込みで探し直し）
-  curve: { h0: 505, m0: 100, F: [2.007, 1.2, 1.59], G: [1.616, 1.134, 1.377], J: [12.9, 3.83, 3.83], K: [23.1, 7.01, 7.01], gInf: 1.004, qInf: 1.002 },
+  //   値は tools/tune.ts の探索結果を丸めたもの（2026-12-05 M3：1日の挑戦と庭の設備こみで探し直し）
+  curve: { h0: 135, m0: 100, F: [28, 3.7, 6.5], G: [3.619, 1.657, 2.06], J: [3.75, 2.86, 2.86], K: [1.04, 49, 49], gInf: 1.004, qInf: 1.002 },
 
   // 地層の深さ。bottom に着くと岩盤ボス。bossMeters は「下端の硬さで何m ぶん」の耐久か
   // 硬さのカーブは地層の長さで割ってあるので、深さの数字は見た目だけを決める（1タップで数cm 進むくらい）
   // h0, h1, m0, m1 は curve から buildStrata() で計算する
   strata: [
-    { top: 0, bottom: 30, h0: 0, h1: 0, m0: 0, m1: 0, bossMeters: 4.25 },
-    { top: 30, bottom: 100, h0: 0, h1: 0, m0: 0, m1: 0, bossMeters: 6.4 },
-    { top: 100, bottom: 250, h0: 0, h1: 0, m0: 0, m1: 0, bossMeters: 12.5 },
+    { top: 0, bottom: 30, h0: 0, h1: 0, m0: 0, m1: 0, bossMeters: 0.45 },
+    { top: 30, bottom: 100, h0: 0, h1: 0, m0: 0, m1: 0, bossMeters: 1.6 },
+    { top: 100, bottom: 250, h0: 0, h1: 0, m0: 0, m1: 0, bossMeters: 110 },
     { top: 250, bottom: Infinity, h0: 0, h1: 0, m0: 0, m1: 0, bossMeters: 0 },
   ] as Stratum[],
 
@@ -35,13 +35,29 @@ export const BAL = {
 
   // 道具（1振りの力）。cost = cost0 × costR^(Lv-1)、最初の1回はタダ（進捗付与効果）
   // 力 = power0 × Lv × tierMult^(Lv÷10 の切り捨て)。10Lv ごとに道具が変わって力が tierMult 倍（マイルストーン倍率）
-  tool: { cost0: 8.4, costR: 1.427, power0: 1, tierEvery: 10, tierMult: 2.86 },
+  tool: { cost0: 28, costR: 1.127, power0: 1, tierEvery: 10, tierMult: 2.35 },
 
   // ポチ（いっしょに掘る）。押さなくても効く強化軸。最高記録が unlockDepth を越えると縁側で買えるようになる
-  pochi: { unlockDepth: 9.2, cost0: 500, costR: 1.225, dps0: 5.25, tierEvery: 10, tierMult: 2.86 },
+  pochi: { unlockDepth: 20, cost0: 37000, costR: 1.49, dps0: 1.28, tierEvery: 10, tierMult: 2.35 },
 
-  // 佐藤さんへの手みやげ（売値の倍率）。岩盤を unlockStratum 枚割ると買える。先行投資（すぐには深くならないが、あとの稼ぎが増える）
-  sato: { unlockStratum: 1, cost0: 40000, costR: 3.2, bonus: 0.3 },
+  // 庭の設備（M3）：決まった深さに「大物」が埋まっていて、掘り当てると庭に設備を建てられる。毎晩お金が入る（先行投資）
+  //   穴の強化（道具・体力・ポチ）＝ 今すぐ深く / 庭の設備 ＝ あとから稼ぐ。この2つで迷う
+  //   値段と稼ぎは「大物がある深さの土代 M の何m ぶんか」で決める（地層のカーブを変えても釣り合いが崩れないように）
+  //   毎晩の稼ぎ = M × yieldMeters × Lv × tierMult^(Lv÷tierEvery)、建てる・強くする値段 = M × costMeters × costR^Lv
+  //   costR が稼ぎの伸びより大きいので、元が取れるまでの日数はだんだん長くなる（いつか穴に投資したほうが得になる）
+  garden: {
+    facilities: [
+      { id: 'well', depth: 18 }, // 庭の土：水脈 → 井戸（冷やしスイカ売り場）
+      { id: 'onsen', depth: 65 }, // 昭和の層：温泉 → 堀田の湯
+      { id: 'oil', depth: 170 }, // 江戸の層：石油 → 堀田石油
+      { id: 'museum', depth: 300 }, // 縄文の層：遺跡 → 堀田家資料館
+    ] as { id: FacilityId; depth: number }[],
+    yieldMeters: 2.5,
+    costMeters: 1.4,
+    costR: 1.23,
+    tierEvery: 5,
+    tierMult: 2,
+  },
 
   // 岩盤ボス。制限時間はない（その日の体力がそのまま制限時間）。割るまでのあいだ体力は減る
   // introTime のあいだ（「なにか かたいものに当たった！」）は体力が減らない
@@ -87,8 +103,10 @@ export const BAL = {
   zukan: { setBonus: 1.25 },
 };
 
-export type UpgradeKind = 'tool' | 'bottle' | 'pochi' | 'sato';
-export const UPGRADE_KINDS: UpgradeKind[] = ['tool', 'bottle', 'pochi', 'sato'];
+export type UpgradeKind = 'tool' | 'bottle' | 'pochi';
+export const UPGRADE_KINDS: UpgradeKind[] = ['tool', 'bottle', 'pochi'];
+export type FacilityId = 'well' | 'onsen' | 'oil' | 'museum';
+export const FACILITY_IDS: FacilityId[] = ['well', 'onsen', 'oil', 'museum'];
 
 /** 地層の数 */
 export const STRATA_COUNT = BAL.strata.length;
@@ -191,9 +209,34 @@ export function bottleTier(lv: number): number {
   return Math.floor(lv / BAL.bottle.tierEvery);
 }
 
-/** 売値の倍率 */
-export function satoMult(lv: number): number {
-  return 1 + BAL.sato.bonus * lv;
+/** 深さ d が入っている地層 */
+export function stratumAt(d: number): number {
+  return BAL.strata.findIndex((st) => d < st.bottom);
+}
+
+function facilityBase(id: FacilityId): number {
+  const f = BAL.garden.facilities.find((x) => x.id === id)!;
+  return moneyPerMeter(f.depth, stratumAt(f.depth));
+}
+
+export function facilityDepth(id: FacilityId): number {
+  return BAL.garden.facilities.find((x) => x.id === id)!.depth;
+}
+
+export function facilityTier(lv: number): number {
+  return Math.floor(lv / BAL.garden.tierEvery);
+}
+
+/** 設備 id が Lv のときの、毎晩の稼ぎ */
+export function facilityIncome(id: FacilityId, lv: number): number {
+  const g = BAL.garden;
+  return lv <= 0 ? 0 : facilityBase(id) * g.yieldMeters * lv * Math.pow(g.tierMult, facilityTier(lv));
+}
+
+/** 設備 id を Lv → Lv+1 にする値段 */
+export function facilityCost(id: FacilityId, lv: number): number {
+  const g = BAL.garden;
+  return facilityBase(id) * g.costMeters * Math.pow(g.costR, lv);
 }
 
 /** 次のレベルにする費用。lv は今のレベル */
@@ -205,8 +248,6 @@ export function upgradeCost(kind: UpgradeKind, lv: number): number {
       return BAL.bottle.cost0 * Math.pow(BAL.bottle.costR, lv);
     case 'pochi':
       return BAL.pochi.cost0 * Math.pow(BAL.pochi.costR, lv);
-    case 'sato':
-      return BAL.sato.cost0 * Math.pow(BAL.sato.costR, lv);
   }
 }
 

@@ -27,8 +27,9 @@ export interface P {
   boss1: number;
   boss2: number;
   boss3: number;
-  satoCost0: number;
-  satoR: number;
+  gYield: number;
+  gCost: number;
+  gR: number;
 }
 
 export const RANGE: Record<keyof P, [number, number, boolean]> = {
@@ -55,8 +56,9 @@ export const RANGE: Record<keyof P, [number, number, boolean]> = {
   boss1: [0.05, 200, true],
   boss2: [0.05, 200, true],
   boss3: [0.05, 200, true],
-  satoCost0: [100, 1e7, true],
-  satoR: [1.5, 5, false],
+  gYield: [0.02, 20, true],
+  gCost: [0.2, 200, true],
+  gR: [1.2, 3, false],
 };
 
 // 目標（押している時間が半分の、ふつうのプレイヤー。考えて買う）
@@ -91,8 +93,9 @@ export function apply(p: P) {
   BAL.strata[0].bossMeters = p.boss1;
   BAL.strata[1].bossMeters = p.boss2;
   BAL.strata[2].bossMeters = p.boss3;
-  BAL.sato.cost0 = p.satoCost0;
-  BAL.sato.costR = p.satoR;
+  BAL.garden.yieldMeters = p.gYield;
+  BAL.garden.costMeters = p.gCost;
+  BAL.garden.costR = p.gR;
 }
 
 /** 1人ぶんの数字。クリアできなかったら大きな値 */
@@ -122,6 +125,12 @@ export function stats(r: BotReport) {
     // クリアした日に、庭の土（地層1）を何秒で抜けたか（強くなった実感）
     pass1: clearDayRec?.enter[1] ?? NO,
     ipm: itemsPerMin(r, upTo),
+    // 最初の大物（井戸）を掘り当てた時刻
+    found1: r.foundDay.well != null ? r.days[r.foundDay.well - 1].playT + r.days[r.foundDay.well - 1].secs : NO,
+    // クリアまでのお金のうち、庭の設備から入った割合（庭が「もう1本の柱」になっているか）
+    gardenShare: ds.reduce((a, d) => a + d.garden, 0) / Math.max(1, ds.reduce((a, d) => a + d.garden + d.earned, 0)),
+    // クリアまでに建てた設備の数
+    built: Object.values(r.final.garden).filter((lv) => lv > 0).length,
   };
 }
 
@@ -138,6 +147,7 @@ export function measure(p: P) {
   return {
     ...out,
     toolOnly: other({ press: NORMAL_PRESS, policy: 'toolOnly' }),
+    holeOnly: other({ press: NORMAL_PRESS, policy: 'holeOnly' }),
     cheapest: other({ press: NORMAL_PRESS, policy: 'cheapest' }),
     idle: other({ press: 0 }),
   };
@@ -167,6 +177,10 @@ export function loss(m: Measure) {
     out(m.pass1, 0, 10) +
     out(m.ipm, 15, 1e9) +
     out(m.toolOnly / m.clear, 1.15, 1e9) +
+    out(m.holeOnly / m.clear, 1.1, 1e9) +
+    out(m.found1, 60, 240) +
+    out(m.gardenShare, 0.15, 0.6) +
+    out(m.built, 3, 9) +
     out(m.cheapest / m.clear, 0, 1.6) +
     out(m.idle / m.clear, 0, 2);
   return (
@@ -177,6 +191,8 @@ export function loss(m: Measure) {
     l(m.runMed, TARGET.runMed) +
     2 * l(m.record, TARGET.record) +
     0.5 * l(m.pochiDay, TARGET.pochiDay) +
-    0.5 * l(Math.max(m.toolOnly / m.clear, 1.15), 1.4)
+    0.5 * l(Math.max(m.toolOnly / m.clear, 1.15), 1.4) +
+    0.5 * l(Math.max(m.holeOnly / m.clear, 1.1), 1.25) +
+    0.5 * l(m.gardenShare, 0.3)
   );
 }

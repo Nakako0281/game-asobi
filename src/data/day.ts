@@ -30,7 +30,6 @@ export const DAY = {
   night: '穴は 夜のうちに 町内会が 埋めます',
   freeTool: '素手じゃ たいへんでしょ。軍手あるわよ',
   pochiUnlock: 'ポチも 掘りたいって',
-  satoUnlock: '佐藤さんに 手みやげ 持っていったら？',
   clearTitle: '3つ目の岩盤を 割った！',
   clearSub: 'このさきは 縄文の層。どこまで掘れるか',
 };
@@ -43,5 +42,4 @@ export const UPGRADE_LABEL = {
   tool: '道具',
   bottle: '体力',
   pochi: 'ポチ',
-  sato: '手みやげ',
 } as const;

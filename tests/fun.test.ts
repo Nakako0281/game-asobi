@@ -84,8 +84,30 @@ describe('作戦（縁側で何を買うか）に意味がある', () => {
     expect(clearOf({ press: NORMAL_PRESS, policy: 'toolOnly' })).toBeGreaterThanOrEqual(clear * 1.15);
   });
 
+  it('庭の設備も買うと、穴だけ強くするより10%以上早くクリアできる（先行投資に意味がある）', () => {
+    expect(clearOf({ press: NORMAL_PRESS, policy: 'holeOnly' })).toBeGreaterThanOrEqual(clear * 1.1);
+  });
+
   it('いちばん安い物から買っても、1.6倍以内の時間でクリアできる（罠はない）', () => {
     expect(clearOf({ press: NORMAL_PRESS, policy: 'cheapest' })).toBeLessThanOrEqual(clear * 1.6);
+  });
+});
+
+describe('庭が育つ（レベルアップの実感：Norton et al. 2012 の IKEA効果）', () => {
+  it('最初の大物（水脈）は 1〜4分で掘り当てる', () => {
+    const v = med((x) => x.found1);
+    expect(v).toBeGreaterThanOrEqual(60);
+    expect(v).toBeLessThanOrEqual(240);
+  });
+
+  it('クリアまでのお金のうち、庭から入るのは15〜60%（もう1本の柱だが、主役は穴）', () => {
+    const v = med((x) => x.gardenShare);
+    expect(v).toBeGreaterThanOrEqual(0.15);
+    expect(v).toBeLessThanOrEqual(0.6);
+  });
+
+  it('クリアまでに設備を3つ建てている（庭がにぎやかになる）', () => {
+    expect(med((x) => x.built)).toBeGreaterThanOrEqual(3);
   });
 });
 

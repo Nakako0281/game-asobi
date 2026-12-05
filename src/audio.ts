@@ -99,9 +99,30 @@ export class Sfx {
     for (let i = 0; i < 5; i++) this.tone(2000 + i * 400, 0.15, 'sine', 0.06, i * 0.05);
   }
 
-  buy() {
-    this.tone(523, 0.08, 'square', 0.08);
-    this.tone(784, 0.12, 'square', 0.08, 0.06);
+  /** 強化。続けて買うと音が半音ずつ上がる（連続で買う気持ちよさ） */
+  buy(streak = 0) {
+    const k = Math.pow(2, Math.min(streak, 12) / 12);
+    this.tone(523 * k, 0.08, 'square', 0.08);
+    this.tone(784 * k, 0.12, 'square', 0.08, 0.06);
+    this.tone(1047 * k, 0.1, 'sine', 0.05, 0.11);
+  }
+
+  /** 庭に設備が建った（トントン、カーン） */
+  build() {
+    [0, 0.11, 0.22].forEach((d) => this.burst(500, 2, 0.06, 0.4, d));
+    [659, 880, 1319].forEach((f, i) => this.tone(f, 0.25, 'square', 0.08, 0.36 + i * 0.08));
+  }
+
+  /** 大物を掘り当てた（ドーン → きらきら） */
+  discover() {
+    this.tone(70, 0.6, 'sawtooth', 0.18, 0, 140);
+    this.burst(300, 0.8, 0.5, 0.5);
+    [784, 988, 1175, 1568, 1976].forEach((f, i) => this.tone(f, 0.3, 'square', 0.07, 0.45 + i * 0.08));
+  }
+
+  /** 1mごとの小さな「コッ」 */
+  tick() {
+    this.tone(1500, 0.03, 'sine', 0.04);
   }
 
   tier() {

@@ -1,15 +1,19 @@
 // 自動プレイBot。ゲーム本体と同じ logic.ts と balance.ts を動かして、体験のタイミングを測る
 // M3：1日ずつ「掘る（体力が尽きるまで）→ 縁側で買う → 次の日」をくり返す
-import { BAL, type UpgradeKind, UPGRADE_KINDS, bottleSecs, pochiDps, satoMult, toolPower } from '../src/balance';
-import { type DayResult, type State, buy, canBuy, collectShiny, costOf, digSpeed, drain, isUnlocked, newState, press, startDay, step } from '../src/logic';
+import { BAL, FACILITY_IDS, type FacilityId, type UpgradeKind, UPGRADE_KINDS, bottleSecs, facilityIncome, pochiDps, toolPower } from '../src/balance';
+import { type DayResult, type State, build, buy, canBuild, canBuy, collectShiny, costOf, digSpeed, drain, facilityCostOf, isUnlocked, newState, press, startDay, step } from '../src/logic';
 
 /**
  * 縁側での買い方
- * - smart: 「1円あたり、どれがいちばん深さにつながるか」を考えて買う（考えるプレイヤーのまね）
- * - cheapest: いちばん安いものから買う（何も考えないプレイヤー）
+ * - smart: 庭の設備は「何晩で元が取れるか」で、穴の強化は「1円あたり、どれがいちばん深さにつながるか」で選ぶ（考えるプレイヤーのまね）
+ * - cheapest: 穴も庭も、いちばん安いものから買う（何も考えないプレイヤー）
+ * - holeOnly: smart と同じだが、庭には投資しない
  * - toolOnly: 道具だけ買う（1本だけ伸ばすプレイヤー）
  */
-export type Policy = 'smart' | 'cheapest' | 'toolOnly';
+export type Policy = 'smart' | 'cheapest' | 'holeOnly' | 'toolOnly';
+export type Purchase = UpgradeKind | FacilityId;
+/** smart が庭に投資する条件：この晩数以内に元が取れる */
+export const PAYBACK_NIGHTS = 4;
 
 export interface BotOptions {
   /** 画面を押している時間の割合（0 = 完全放置、1 = ずっと長押し） */
@@ -29,7 +33,7 @@ export interface DayRec extends DayResult {
   /** その日の朝までに遊んだ時間（掘っていた時間＋縁側の時間） */
   playT: number;
   /** 縁側で買ったもの */
-  buys: UpgradeKind[];
+  buys: Purchase[];
   /** その日、地層 k に入った時刻（その日の中の秒） */
   enter: number[];
   shinies: number;
@@ -44,6 +48,8 @@ export interface BotReport {
   /** クリアまでに遊んだ時間（秒。縁側の時間をふくむ） */
   clearT: number | null;
   pochiDay: number | null;
+  /** 大物 id を掘り当てた日 */
+  foundDay: Partial<Record<FacilityId, number>>;
   final: State;
 }
 
@@ -58,7 +64,7 @@ function powerRate(tool: number, pochi: number, pressFrac: number) {
 
 /**
  * 1円あたりの「良さ」。深さはおよそ log(力 × 体力) で決まる（硬さが指数的に増えるため）ので、
- * 力と体力は「何倍になるか」の log で比べる。手みやげ（売値）は深さには直接効かないので少し割り引く
+ * 力と体力は「何倍になるか」の log で比べる
  */
 export function upgradeValue(s: State, kind: UpgradeKind, pressFrac: number): number {
   const P = powerRate(s.toolLv, s.pochiLv, pressFrac);
@@ -69,27 +75,40 @@ export function upgradeValue(s: State, kind: UpgradeKind, pressFrac: number): nu
       return Math.log(powerRate(s.toolLv, s.pochiLv + 1, pressFrac) / P);
     case 'bottle':
       return Math.log(bottleSecs(s.bottleLv + 1) / bottleSecs(s.bottleLv));
-    case 'sato':
-      return 0.5 * Math.log(satoMult(s.satoLv + 1) / satoMult(s.satoLv));
   }
 }
 
+/** 設備を1つ強くしたとき、何晩で元が取れるか */
+export function payback(s: State, id: FacilityId): number {
+  const gain = facilityIncome(id, s.garden[id] + 1) - facilityIncome(id, s.garden[id]);
+  return facilityCostOf(s, id) / gain;
+}
+
 /** 縁側で買う。買ったものを返す */
-export function shop(s: State, policy: Policy, pressFrac: number): UpgradeKind[] {
-  const out: UpgradeKind[] = [];
-  for (let n = 0; n < 200; n++) {
-    let opts = UPGRADE_KINDS.filter((k) => canBuy(s, k));
-    if (policy === 'toolOnly') opts = opts.filter((k) => k === 'tool');
-    if (opts.length === 0) break;
-    let pick: UpgradeKind;
-    if (policy === 'smart') {
-      const score = (k: UpgradeKind) => {
-        const c = costOf(s, k);
-        return c === 0 ? Infinity : upgradeValue(s, k, pressFrac) / c;
-      };
-      pick = opts.sort((a, b) => score(b) - score(a))[0];
-    } else pick = opts.sort((a, b) => costOf(s, a) - costOf(s, b))[0];
-    buy(s, pick);
+export function shop(s: State, policy: Policy, pressFrac: number): Purchase[] {
+  const out: Purchase[] = [];
+  for (let n = 0; n < 300; n++) {
+    let pick: Purchase | undefined;
+    const hole = UPGRADE_KINDS.filter((k) => canBuy(s, k) && (policy !== 'toolOnly' || k === 'tool'));
+    const yard = FACILITY_IDS.filter((id) => canBuild(s, id) && (policy === 'smart' || policy === 'cheapest'));
+    if (policy === 'cheapest') {
+      const all: { p: Purchase; c: number }[] = [...hole.map((k) => ({ p: k as Purchase, c: costOf(s, k) })), ...yard.map((id) => ({ p: id as Purchase, c: facilityCostOf(s, id) }))];
+      pick = all.sort((a, b) => a.c - b.c)[0]?.p;
+    } else {
+      // 早く元が取れる設備があれば先に（先行投資）。なければ穴の強化を「1円あたりの良さ」で
+      const good = yard.filter((id) => payback(s, id) <= PAYBACK_NIGHTS).sort((a, b) => payback(s, a) - payback(s, b));
+      if (good.length) pick = good[0];
+      else if (hole.length) {
+        const score = (k: UpgradeKind) => {
+          const c = costOf(s, k);
+          return c === 0 ? Infinity : upgradeValue(s, k, pressFrac) / c;
+        };
+        pick = hole.sort((a, b) => score(b) - score(a))[0];
+      }
+    }
+    if (pick == null) break;
+    if ((UPGRADE_KINDS as string[]).includes(pick)) buy(s, pick as UpgradeKind);
+    else build(s, pick as FacilityId);
     out.push(pick);
   }
   return out;
@@ -100,7 +119,7 @@ export function runBot(o: BotOptions): BotReport {
   const policy = o.policy ?? 'smart';
   const maxDays = o.maxDays ?? 80;
   const s = newState(o.seed ?? 1);
-  const rep: BotReport = { days: [], reachDay: [], breakDay: [], clearDay: null, clearT: null, pochiDay: null, final: s };
+  const rep: BotReport = { days: [], reachDay: [], breakDay: [], clearDay: null, clearT: null, pochiDay: null, foundDay: {}, final: s };
   // Bot 自身の乱数（テストの結果が毎回同じになるように）
   let bseed = (o.seed ?? 1) * 9301 + 49297;
   const brand = () => (bseed = (bseed * 233280 + 49297) % 2147483647) / 2147483647;
@@ -125,6 +144,7 @@ export function runBot(o: BotOptions): BotReport {
         }
         if (e.t === 'shiny') shinyAt = brand() < (o.shinyCatch ?? 0.7) ? s.dayT + 1 + brand() * 2 : -1;
         if (e.t === 'unlock' && e.kind === 'pochi') rep.pochiDay = s.day + 1;
+        if (e.t === 'discover') rep.foundDay[e.id] = s.day;
         if (e.t === 'dayEnd') {
           playT += e.r.secs;
           rep.days.push({ ...e.r, playT: playT - e.r.secs, buys: [], enter, shinies });

@@ -3,10 +3,16 @@
 // M3：1日 = 1回の挑戦（docs/02_concept_horita.md「M3」）
 //   朝、地表から掘りはじめる → 体力（水筒）が毎秒減る → 0になったら その日はおしまい
 //   → 縁側で強化を買う（お金・強化・図鑑・最高記録は残る）→ 次の日、また地表から（穴は町内会が埋め戻す）
+//   決まった深さに「大物」が埋まっていて、掘り当てると庭に設備を建てられる（毎晩お金が入る。家も増築される）
 import {
   BAL,
+  FACILITY_IDS,
+  type FacilityId,
   LAST_BOSS_STRATUM,
   type UpgradeKind,
+  facilityCost,
+  facilityIncome,
+  facilityTier,
   bossHp,
   bottleSecs,
   bottleTier,
@@ -17,7 +23,6 @@ import {
   moneyPerMeter,
   pochiDps,
   pochiTier,
-  satoMult,
   toolPower,
   toolTier,
   upgradeCost,
@@ -45,6 +50,9 @@ export interface DayResult {
   fresh: number; // 図鑑に初めて載った数
   broke: number[]; // その日に割った岩盤
   secs: number; // その日、掘っていた時間
+  garden: number; // その夜、庭の設備から入ったお金
+  /** その日に岩盤を割った時刻と、はじめて割った日の時刻（強くなった実感：「はじめて 58秒 → 今日 3秒」） */
+  laps: { k: number; now: number; first: number }[];
 }
 
 /** 画面・音・Botに伝えるできごと */
@@ -68,6 +76,8 @@ export type GameEvent =
   | { t: 'shinyGone' }
   | { t: 'shinyGot'; kind: ShinyKind; value: number }
   | { t: 'set'; k: number }
+  | { t: 'discover'; id: FacilityId } // 大物を掘り当てた（はじめて）
+  | { t: 'build'; id: FacilityId; lv: number }
   | { t: 'clear' };
 
 export interface State {
@@ -82,10 +92,11 @@ export interface State {
   toolLv: number;
   bottleLv: number;
   pochiLv: number;
-  satoLv: number;
   freeToolUsed: boolean;
   pochiUnlocked: boolean;
-  satoUnlocked: boolean;
+  garden: Record<FacilityId, number>; // 庭の設備の Lv（0 = まだ建てていない）
+  found: FacilityId[]; // 掘り当てた大物
+  passRecord: number[]; // 岩盤 k をはじめて割った日の、その日の時刻
   broken: number; // これまでに割ったことのある岩盤の数（地層 0..broken-1 の岩盤）
   cleared: boolean;
   best: number; // 最高記録（深さ）
@@ -107,6 +118,7 @@ export interface State {
   todayItems: number;
   todayFresh: number;
   todayBroke: number[];
+  todayLaps: { k: number; now: number; first: number }[];
   dayT: number; // その日に掘っている時間
   passedBest: boolean;
   tiredSaid: boolean;
@@ -138,10 +150,11 @@ export function newState(seed = 12345): State {
     toolLv: 1,
     bottleLv: 0,
     pochiLv: 0,
-    satoLv: 0,
     freeToolUsed: false,
     pochiUnlocked: false,
-    satoUnlocked: false,
+    garden: { well: 0, onsen: 0, oil: 0, museum: 0 },
+    found: [],
+    passRecord: [],
     broken: 0,
     cleared: false,
     best: 0,
@@ -161,6 +174,7 @@ export function newState(seed = 12345): State {
     todayItems: 0,
     todayFresh: 0,
     todayBroke: [],
+    todayLaps: [],
     dayT: 0,
     passedBest: false,
     tiredSaid: false,
@@ -224,7 +238,7 @@ const soilCache = new WeakMap<State, number>();
 function soilMult(s: State): number {
   let m = soilCache.get(s);
   if (m == null) {
-    m = satoMult(s.satoLv) * BAL.zukan.setBonus ** completedSets(s.zukan);
+    m = BAL.zukan.setBonus ** completedSets(s.zukan);
     soilCache.set(s, m);
   }
   return m;
@@ -290,8 +304,15 @@ function applyPower(s: State, power: number, src: 'hero' | 'pochi') {
     hitBottom = true;
   }
   const money = earn(s, moneyBetween(s.depth, k, m));
+  const before = s.depth;
   s.depth += m;
   emit(s, { t: 'dig', meters: m, money, src });
+  // 大物を掘り当てる（決まった深さ。はじめて通ったときだけ）
+  for (const f of BAL.garden.facilities)
+    if (before < f.depth && s.depth >= f.depth && !s.found.includes(f.id)) {
+      s.found.push(f.id);
+      emit(s, { t: 'discover', id: f.id });
+    }
   advanceDug(s, m);
   if (!s.passedBest && s.best > 0 && s.depth > s.best) {
     s.passedBest = true;
@@ -330,6 +351,8 @@ function winBoss(s: State) {
   if (first) reward = addMoney(s, moneyPerMeter(BAL.strata[k].bottom, k) * soilMult(s) * BAL.boss.rewardMeters);
   emit(s, { t: 'bossWin', k, reward, first });
   s.todayBroke.push(k);
+  if (first) s.passRecord[k] = s.dayT;
+  else if (s.passRecord[k] != null) s.todayLaps.push({ k, now: s.dayT, first: s.passRecord[k] });
   // 割ったら必ず「めずらしい」以上の出土品
   spawnItem(s, 1);
   s.stratum++;
@@ -340,10 +363,6 @@ function winBoss(s: State) {
   s.nextItems = [s.dug + 0.3];
   fillItems(s);
   emit(s, { t: 'stratum', k: s.stratum, first });
-  if (first && !s.satoUnlocked && s.broken >= BAL.sato.unlockStratum) {
-    s.satoUnlocked = true;
-    emit(s, { t: 'unlock', kind: 'sato' });
-  }
   if (first && k === LAST_BOSS_STRATUM && !s.cleared) {
     s.cleared = true;
     emit(s, { t: 'clear' });
@@ -372,7 +391,7 @@ function spawnItem(s: State, minRarity = 0) {
   }
   const item = pool[Math.floor(rand(s) * pool.length)];
   const jitter = 1 + BAL.items.jitter * (rand(s) * 2 - 1);
-  const base = moneyPerMeter(s.depth, Math.min(s.stratum, BAL.strata.length - 1)) * itemSpacingMean(k) * satoMult(s.satoLv);
+  const base = moneyPerMeter(s.depth, Math.min(s.stratum, BAL.strata.length - 1)) * itemSpacingMean(k) * soilMult(s);
   const value = addMoney(s, base * rs[rarity].value * jitter);
   const first = !s.zukan[item.id];
   s.zukan[item.id] = (s.zukan[item.id] ?? 0) + 1;
@@ -414,7 +433,16 @@ function endDay(s: State) {
     fresh: s.todayFresh,
     broke: [...s.todayBroke],
     secs: s.dayT,
+    garden: 0,
+    laps: [...s.todayLaps],
   };
+  // 夜：庭の設備から お金が入る（縁側ですぐ使える）
+  const night = gardenIncome(s);
+  if (night > 0) {
+    r.garden = night;
+    s.money += night;
+    s.totalEarned += night;
+  }
   if (r.newBest) {
     s.best = s.depth;
     s.bestBossFrac = bossFrac;
@@ -450,6 +478,7 @@ export function startDay(s: State): boolean {
   s.todayItems = 0;
   s.todayFresh = 0;
   s.todayBroke = [];
+  s.todayLaps = [];
   s.dayT = 0;
   s.passedBest = false;
   s.tiredSaid = false;
@@ -488,11 +517,11 @@ export function swingRate(s: State): number {
 }
 
 export function levelOf(s: State, kind: UpgradeKind): number {
-  return kind === 'tool' ? s.toolLv : kind === 'bottle' ? s.bottleLv : kind === 'pochi' ? s.pochiLv : s.satoLv;
+  return kind === 'tool' ? s.toolLv : kind === 'bottle' ? s.bottleLv : s.pochiLv;
 }
 
 export function isUnlocked(s: State, kind: UpgradeKind): boolean {
-  return kind === 'pochi' ? s.pochiUnlocked : kind === 'sato' ? s.satoUnlocked : true;
+  return kind === 'pochi' ? s.pochiUnlocked : true;
 }
 
 export function costOf(s: State, kind: UpgradeKind): number {
@@ -506,7 +535,7 @@ export function canBuy(s: State, kind: UpgradeKind): boolean {
   return s.phase === 'rest' && isUnlocked(s, kind) && isFinite(c) && s.money >= c;
 }
 
-const tierOf = (kind: UpgradeKind, lv: number) => (kind === 'tool' ? toolTier(lv) : kind === 'pochi' ? pochiTier(lv) : kind === 'bottle' ? bottleTier(lv) : 0);
+const tierOf = (kind: UpgradeKind, lv: number) => (kind === 'tool' ? toolTier(lv) : kind === 'pochi' ? pochiTier(lv) : bottleTier(lv));
 
 export function buy(s: State, kind: UpgradeKind): boolean {
   if (!canBuy(s, kind)) return false;
@@ -518,16 +547,49 @@ export function buy(s: State, kind: UpgradeKind): boolean {
     s.toolLv++;
     s.freeToolUsed = true;
   } else if (kind === 'bottle') s.bottleLv++;
-  else if (kind === 'pochi') s.pochiLv++;
-  else {
-    s.satoLv++;
-    dirtySoil(s);
-  }
+  else s.pochiLv++;
   const lv = levelOf(s, kind);
   emit(s, { t: 'buy', kind, lv, free });
   const after = tierOf(kind, lv);
-  if (after > before && kind !== 'sato') emit(s, { t: 'tier', kind, tier: after });
+  if (after > before) emit(s, { t: 'tier', kind, tier: after });
   return true;
+}
+
+// ---- 庭の設備
+
+/** 毎晩、庭の設備から入るお金 */
+export function gardenIncome(s: State): number {
+  let v = 0;
+  for (const id of FACILITY_IDS) v += facilityIncome(id, s.garden[id]);
+  return v;
+}
+
+export function facilityCostOf(s: State, id: FacilityId): number {
+  return facilityCost(id, s.garden[id]);
+}
+
+export function canBuild(s: State, id: FacilityId): boolean {
+  return s.phase === 'rest' && s.found.includes(id) && s.money >= facilityCostOf(s, id);
+}
+
+/** 設備を建てる（Lv0 → 1）・強くする */
+export function build(s: State, id: FacilityId): boolean {
+  if (!canBuild(s, id)) return false;
+  s.money -= facilityCostOf(s, id);
+  s.garden[id]++;
+  emit(s, { t: 'build', id, lv: s.garden[id] });
+  return true;
+}
+
+/** 家の大きさ（建てた設備の数と、設備の Lv の合計で増築される）0〜5 */
+export function houseStage(s: State): number {
+  let built = 0;
+  let total = 0;
+  for (const id of FACILITY_IDS) {
+    if (s.garden[id] > 0) built++;
+    total += facilityTier(s.garden[id]);
+  }
+  return Math.min(5, built + (total >= 4 ? 1 : 0));
 }
 
 /** 光る何かを拾う。中身はひらくまでわからない */

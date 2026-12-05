@@ -1,17 +1,22 @@
 // 画面・入力・演出。ルールは logic.ts、数値は balance.ts にある
 // M3：1日 = 1回の挑戦。掘る（体力が尽きるまで）→ 引き上げられる → 縁側で強化 → 次の日
-import { BAL, type UpgradeKind, UPGRADE_KINDS, bottleSecs, bottleTier, pochiDps, pochiTier, satoMult, toolPower, toolTier } from './balance';
+import { BAL, FACILITY_IDS, type FacilityId, type UpgradeKind, UPGRADE_KINDS, bottleSecs, bottleTier, facilityDepth, facilityIncome, facilityTier, pochiDps, pochiTier, toolPower, toolTier } from './balance';
 import { Sfx } from './audio';
-import { GIFTS, POCHI_NAMES, RARITY_COLORS, RARITY_NAMES, STRATA, TOOL_NAMES } from './data/strata';
+import { POCHI_NAMES, RARITY_COLORS, RARITY_NAMES, STRATA, TOOL_NAMES } from './data/strata';
 import { NEWS, NEWS_POCHI, POCHI_TIER_LINES, SATO, TIER_LINES, TOSHIKO } from './data/lines';
 import { BOTTLE_NAMES, DAY, UPGRADE_LABEL, dateOf } from './data/day';
+import { FACILITY_INFO, HOUSE_LINES } from './data/garden';
 import { clock, meters, num, smallMeters, yen } from './format';
 import {
   type DayResult,
   type GameEvent,
   type State,
+  build,
   buy,
+  canBuild,
   canBuy,
+  facilityCostOf,
+  houseStage,
   collectShiny,
   costOf,
   digSpeed,
@@ -26,7 +31,8 @@ import {
   step,
   zukanCount,
 } from './logic';
-import { C, drawBoss, drawBottle, drawGift, drawHorita, drawPochi, drawSato, drawTool, drawToshiko } from './render/chars';
+import { C, drawBoss, drawBottle, drawHorita, drawPochi, drawSato, drawTool, drawToshiko } from './render/chars';
+import { FACILITY_X, drawGarden } from './render/garden';
 import { INK, Pen, paperPattern } from './render/pen';
 import { clearSave, load, loadPref, save, savePref } from './save';
 
@@ -114,7 +120,23 @@ export class Game {
   private menu = false;
   private confirmReset = 0;
   private saveT = 0;
-  private cardFlash: Partial<Record<UpgradeKind, number>> = {};
+  private cardFlash: Partial<Record<UpgradeKind | FacilityId, number>> = {};
+  // 縁側の演出
+  private shopPops: Popup[] = [];
+  private uiParticles: Particle[] = [];
+  private shopParticles: Particle[] = [];
+  private gardenShake = 0;
+  private buildBump: Partial<Record<FacilityId, number>> = {};
+  private lastRareCard = -99;
+  private buyStreak = 0;
+  private lastBuyT = -9;
+  private lastHouse = -1;
+  // 掘るときの手応え
+  private kick = 0; // 1振りごとに画面が少し沈む
+  private depthPulse = 0; // 1mごとに深さの数字が跳ねる
+  private lastMeter = 0;
+  private flash = 0; // 道具が変わった瞬間の白い光
+  private powerYesterday = 0;
   private modal: null | 'zukan' | 'clear' = null;
   /** 力つきてから縁側が出るまでの残り時間（引き上げの演出） */
   private rope = 0;
@@ -340,7 +362,38 @@ export class Game {
       this.heroSay.life -= dt;
       if (this.heroSay.life <= 0) this.heroSay = null;
     }
-    for (const k of UPGRADE_KINDS) if (this.cardFlash[k]) this.cardFlash[k] = Math.max(0, this.cardFlash[k]! - dt);
+    for (const k of Object.keys(this.cardFlash) as (UpgradeKind | FacilityId)[]) this.cardFlash[k] = Math.max(0, this.cardFlash[k]! - dt);
+    for (const k of Object.keys(this.buildBump) as FacilityId[]) this.buildBump[k] = Math.max(0, this.buildBump[k]! - dt * 1.5);
+    for (const list of [this.uiParticles, this.shopParticles])
+      for (const q of list) {
+        q.life -= dt;
+        q.x += q.vx * dt;
+        q.y += q.vy * dt;
+        q.vy += 500 * dt;
+      }
+    this.uiParticles = this.uiParticles.filter((q) => q.life > 0);
+    this.shopParticles = this.shopParticles.filter((q) => q.life > 0);
+    for (const q of this.shopPops) {
+      q.life -= dt;
+      q.y -= dt * 40;
+    }
+    this.shopPops = this.shopPops.filter((q) => q.life > 0);
+    this.gardenShake = Math.max(0, this.gardenShake - dt * 2.5);
+    this.kick = Math.max(0, this.kick - dt * 30);
+    this.depthPulse = Math.max(0, this.depthPulse - dt * 4);
+    this.flash = Math.max(0, this.flash - dt * 2);
+    // 1mごとに「コッ」と深さの数字が跳ねる（速いときは10mごと）
+    const s = this.s;
+    if (this.screen === 'play' && s.phase !== 'rest') {
+      const fast = digSpeed(s, false) > 3;
+      const unit = fast ? 10 : 1;
+      const m = Math.floor(s.depth / unit);
+      if (m > this.lastMeter) {
+        this.depthPulse = 1;
+        this.sfx.tick();
+      }
+      this.lastMeter = m;
+    } else this.lastMeter = 0;
   }
 
   /** 時間で起きるひとこと（ヒント・雑談）とお金の数字 */
@@ -404,6 +457,7 @@ export class Game {
       case 'swing': {
         this.swing = 1;
         this.squash = 1;
+        this.kick = e.boost ? 3 : 2;
         if (s.phase !== 'boss') this.sfx.dig(e.boost ? 1 : 0.55);
         // 1振りで進む深さが大きいほど、土ぼこりも派手に（強くなったのが目に見えるように）
         const power = Math.min(14, 3 + Math.log2(1 + metersPerSwing(s) * 40) * 2);
@@ -419,9 +473,11 @@ export class Game {
         else this.pochiMoney += e.money;
         break;
       case 'item': {
-        // はじめて見る物と、レア以上はカードで。ふつうの物は小さく出してテンポよく（ザクザク感）
-        const big = e.first || e.rarity >= 2;
+        // はじめて見る物と伝説はかならずカードで。レアは8秒に1回まで（速く掘れると数秒ごとに出て、カードが出しっぱなしになるため）
+        // ふつうの物は小さく出してテンポよく（ザクザク感）
+        const big = e.first || e.rarity >= 3 || (e.rarity === 2 && this.time - this.lastRareCard > 8);
         if (big && this.cards.length < 3) {
+          if (!e.first) this.lastRareCard = this.time;
           this.cards.push(e);
           const lines = e.rarity === 3 ? SATO.legend : e.rarity === 2 ? SATO.rare : SATO.normal;
           this.say('sato', pick(lines).replace('{item}', e.name), e.rarity >= 2);
@@ -466,15 +522,18 @@ export class Game {
         }
         break;
       case 'buy':
-        this.sfx.buy();
+        // 続けて買うと音が上がっていく
+        this.buyStreak = this.time - this.lastBuyT < 1.5 ? this.buyStreak + 1 : 0;
+        this.lastBuyT = this.time;
+        this.sfx.buy(this.buyStreak);
         this.cardFlash[e.kind] = 0.5;
-        if (e.kind === 'sato') this.shopLine = pick(SATO.gift).replace('{gift}', GIFTS[Math.min(e.lv - 1, GIFTS.length - 1)]);
-        else if (e.free) this.shopLine = TOSHIKO.freeToolDone;
+        if (e.free) this.shopLine = TOSHIKO.freeToolDone;
         else if (e.kind === 'pochi' && e.lv === 1) this.shopLine = TOSHIKO.pochiFirst;
         break;
       case 'tier':
         this.sfx.tier();
         this.cardFlash[e.kind] = 1.2;
+        this.flash = 0.7;
         if (e.kind === 'tool') {
           this.banners.push({ title: `道具が「${toolName(e.tier)}」に！`, sub: `力 ×${fmtMult(BAL.tool.tierMult)}`, col: AMBER });
           this.shopLine = TIER_LINES[Math.min(e.tier, 7)] ?? '';
@@ -487,8 +546,48 @@ export class Game {
         break;
       case 'unlock':
         this.cardFlash[e.kind] = 3;
-        this.shopLine = e.kind === 'pochi' ? DAY.pochiUnlock : DAY.satoUnlock;
+        this.shopLine = DAY.pochiUnlock;
         break;
+      case 'discover': {
+        // 大物を掘り当てた：いちばん大きな見せ場
+        const info = FACILITY_INFO[e.id];
+        this.sfx.discover();
+        this.shake = 1.6;
+        this.flash = 0.5;
+        this.banners.unshift({ title: info.find, sub: '縁側で 庭に建てられる', col: '#8a5ac0' });
+        this.say('toshiko', info.findLine, true);
+        this.heroSay = { text: '……あった', life: 2.5 };
+        for (let i = 0; i < 60; i++)
+          this.particles.push({ x: L.heroX + rnd(-80, 80), y: L.heroY + rnd(0, 20), vx: rnd(-260, 260), vy: rnd(-480, -150), life: rnd(0.8, 1.4), max: 1.4, col: pick([AMBER, '#fff3b0', '#ffffff', '#b48ad8', e.id === 'oil' ? '#2a2a2a' : e.id === 'onsen' || e.id === 'well' ? '#9fd8f0' : '#c9a27a']), r: rnd(2, 6) });
+        break;
+      }
+      case 'build': {
+        const info = FACILITY_INFO[e.id];
+        this.sfx.build();
+        this.cardFlash[e.id] = 0.5;
+        this.buildBump[e.id] = 1;
+        this.gardenShake = 0.5;
+        const gx = FACILITY_X[e.id];
+        for (let i = 0; i < 24; i++)
+          this.shopParticles.push({ x: gx + rnd(-30, 30), y: rnd(60, 150), vx: rnd(-120, 120), vy: rnd(-200, -40), life: 0.8, max: 0.8, col: pick(['#c9a27a', '#fff3b0', '#ffffff']), r: rnd(2, 4) });
+        if (e.lv === 1) {
+          this.shopLine = info.buildLine;
+          this.banners.unshift({ title: `${info.names[0]}が 建った！`, sub: '毎晩 お金が入る', col: '#5aa36b' });
+        } else if (e.lv % 5 === 0) {
+          const name = info.names[Math.min(info.names.length - 1, facilityTier(e.lv))];
+          this.banners.unshift({ title: `「${name}」に なった！`, sub: `稼ぎ ×${BAL.garden.tierMult}`, col: '#5aa36b' });
+        }
+        // 家が増築された
+        const hs = houseStage(s);
+        if (hs > this.lastHouse && this.lastHouse >= 0) {
+          this.sfx.win();
+          this.gardenShake = 1;
+          this.banners.push({ title: '家が 増築された！', sub: '', col: '#e8a93a' });
+          this.shopLine = HOUSE_LINES[hs] ?? this.shopLine;
+        }
+        this.lastHouse = hs;
+        break;
+      }
       case 'bossIntro': {
         const b = STRATA[e.k].boss!;
         this.sfx.bossIntro();
@@ -533,6 +632,8 @@ export class Game {
         this.heroSay = { text: pick(DAY.tired), life: 2.5 };
         break;
       case 'dayEnd':
+        this.powerYesterday = this.powerNow();
+        this.lastHouse = houseStage(s);
         this.release();
         this.sfx.lose();
         this.rope = ROPE_TIME;
@@ -545,9 +646,13 @@ export class Game {
         this.banners = [];
         this.saveNow();
         break;
-      case 'dayStart':
-        this.banners.unshift({ title: `${dateOf(e.day)}（${e.day}日目）`, sub: s.best > 0 ? `きのうまでの最高 ${meters(s.best)}` : '', col: '#e8a93a' });
+      case 'dayStart': {
+        // 縁側で強くした分を、朝いちばんに見せる（選んだ結果がすぐ分かる）
+        const ratio = this.powerYesterday > 0 ? this.powerNow() / this.powerYesterday : 1;
+        const sub = ratio > 1.01 ? `掘る力 きのうの ×${ratio.toFixed(2)}` : s.best > 0 ? `きのうまでの最高 ${meters(s.best)}` : '';
+        this.banners.unshift({ title: `${dateOf(e.day)}（${e.day}日目）`, sub, col: '#e8a93a' });
         break;
+      }
       case 'set': {
         this.sfx.win();
         this.shake = 1;
@@ -559,6 +664,11 @@ export class Game {
         this.clearPending = true;
         break;
     }
+  }
+
+  /** いまの掘る力（押していないとき、1秒あたり。きのうとくらべる用） */
+  private powerNow(): number {
+    return toolPower(this.s.toolLv) * BAL.dig.autoSwing + pochiDps(this.s.pochiLv);
   }
 
   private nextNews() {
@@ -588,7 +698,19 @@ export class Game {
       this.drawRunPanel();
       if (this.inShop) {
         this.drawShop();
-        if (this.banner) this.drawBanner(this.H * 0.42);
+        for (const q of this.uiParticles) {
+          c.globalAlpha = Math.min(1, q.life / q.max + 0.2);
+          c.fillStyle = q.col;
+          c.beginPath();
+          c.arc(q.x, q.y, q.r, 0, Math.PI * 2);
+          c.fill();
+        }
+        c.globalAlpha = 1;
+        if (this.banner) this.drawBanner(this.H * 0.2);
+      }
+      if (this.flash > 0) {
+        c.fillStyle = `rgba(255,252,235,${this.flash * 0.6})`;
+        c.fillRect(0, 0, W, this.H);
       }
       if (this.modal === 'zukan') this.drawZukanModal();
       if (this.modal === 'clear') this.drawClearCard();
@@ -662,7 +784,7 @@ export class Game {
     c.fillStyle = STRATA[0].color;
     c.fillRect(0, gy, W, H - gy);
     p.rect(-10, gy - 8, W + 20, 14, { fill: '#7cc46a', lw: 2.5 }, 4);
-    this.drawHouse(gy);
+    drawGarden(p, gy, { house: houseStage(this.s), garden: this.s.garden, t: this.time });
     // 穴
     p.ellipse(205, gy + 4, 46, 10, { fill: '#4a3324', lw: 2.5 });
     drawHorita(p, 150, gy - 2, { tier: 2, swing: 0, t: this.time, squash: 0 });
@@ -707,20 +829,6 @@ export class Game {
     p.ellipse(x + 10 * s, y - 10 * s, 18 * s, 14 * s, { fill: '#ffffff', stroke: 'none' });
   }
 
-  private drawHouse(gy: number) {
-    const p = this.pen;
-    // 家（左端）と縁側
-    p.rect(-20, gy - 130, 100, 124, { fill: '#efe2c6', lw: 2.5 });
-    p.poly([-30, gy - 128, 96, gy - 128, 70, gy - 160, -30, gy - 160], { fill: '#6f7f8f', lw: 2.5 });
-    p.rect(4, gy - 100, 60, 52, { fill: '#cfeaf5', lw: 2 }, 2);
-    p.line(34, gy - 100, 34, gy - 48, { lw: 1.6 });
-    p.rect(-20, gy - 24, 104, 12, { fill: C.wood, lw: 2.2 });
-    p.line(-10, gy - 12, -10, gy, { lw: 2 });
-    p.line(74, gy - 12, 74, gy, { lw: 2 });
-    // 塀（佐藤さんちとの境）
-    for (let i = 0; i < 6; i++) p.rect(316 + i * 13, gy - 48, 11, 44, { fill: C.wood, lw: 1.8 }, 1);
-  }
-
   // ---- 地層の断面
   private drawScene() {
     const c = this.ctx;
@@ -732,6 +840,7 @@ export class Game {
     c.rect(0, L.sceneY, W, L.sceneH);
     c.clip();
     if (this.shake > 0) c.translate(rnd(-1, 1) * this.shake * 4, rnd(-1, 1) * this.shake * 4);
+    if (this.kick > 0) c.translate(0, this.kick);
 
     const yOf = (d: number) => L.heroY + (d - s.depth) * PPM;
     const surfaceY = yOf(0);
@@ -783,7 +892,7 @@ export class Game {
     // 地上
     if (surfaceY > top) {
       p.rect(-10, surfaceY - 8, W + 20, 14, { fill: '#7cc46a', lw: 2.5 }, 4);
-      this.drawHouse(surfaceY);
+      drawGarden(p, surfaceY, { house: houseStage(s), garden: s.garden, t: this.time });
       // 掘った土の山（深いほど大きい）
       const mh = Math.min(70, 8 + s.depth * 3);
       p.ellipse(276, surfaceY - 2, 34 + mh * 0.3, mh, { fill: STRATA[0].dark, lw: 2.2 }, 0, Math.PI, Math.PI * 2);
@@ -807,6 +916,19 @@ export class Game {
         p.line(ladX, ry, ladX + 16, ry, { stroke: '#d8b98a', lw: 2 });
       }
     }
+    // 速く掘っているときは、壁を流れる線（速さが目に見えるように）
+    const spd = s.phase === 'dig' ? digSpeed(s, this.pointerDown) : 0;
+    if (spd > 1.5 && L.heroY > shTop) {
+      const n = Math.min(14, Math.floor(Math.log2(spd) * 3));
+      c.globalAlpha = 0.35;
+      for (let i = 0; i < n; i++) {
+        const lx = i % 2 ? shL + 6 + hash(i) * 30 : shR - 6 - hash(i + 3) * 30;
+        const ly = ((hash(i + 11) * 400 - this.time * (300 + Math.min(900, spd * 40))) % 400 + 400) % 400;
+        const yy = shTop + ly * ((L.heroY - shTop) / 400);
+        p.line(lx, yy, lx, yy + 30 + Math.min(60, spd * 2), { stroke: '#fff8e8', lw: 2, amp: 0.2 });
+      }
+      c.globalAlpha = 1;
+    }
     // 底
     p.poly([shL, L.heroY, (shL + shR) / 2, L.heroY + 6, shR, L.heroY], { lw: 2.5, amp: 1.2 }, false);
 
@@ -822,6 +944,17 @@ export class Game {
         p.poly([shR - 4, by - 26, shR + 34, by - 20, shR - 4, by - 13], { fill: passed ? '#9aa3a3' : '#d9534a', lw: 2 });
         this.text(`最高 ${meters(s.best)}`, shR + 6, by + 12, 11, '#fff8e8', 'left', 'rgba(40,24,14,0.7)');
       }
+    }
+
+    // 大物（まだ掘り当てていないもの）：ぼんやり光る大きな影。近づいてくる（次が見たい）
+    for (const id of FACILITY_IDS) {
+      if (s.found.includes(id) || s.phase === 'rest') continue;
+      const fy = yOf(facilityDepth(id));
+      if (fy < L.heroY + 4 || fy > bot + 40) continue;
+      const pulse = 0.5 + 0.5 * Math.sin(this.time * 3);
+      p.circle(199, fy, 40 + pulse * 6, { fill: `rgba(255,236,150,${0.18 + pulse * 0.12})`, stroke: 'none' });
+      p.ellipse(199, fy, 30, 18, { fill: '#4a3324', lw: 2.5 });
+      this.text('！？', 199, fy + 1, 16, '#fff3b0', 'center');
     }
 
     // 地中に埋まっている「何か」（掘り進むと近づいてくる。中身はわからない＝期待）
@@ -1100,7 +1233,7 @@ export class Game {
     const boosting = this.pointerDown;
     this.text(`毎秒 ${smallMeters(digSpeed(s, boosting))} 掘ってる${boosting ? '！' : ''}`, 14, 72, 13, boosting ? '#c0563a' : '#7a4a2a');
     this.text('深さ', 230, 42, 12, '#8a6a4a', 'right');
-    this.text(meters(s.depth), 376, 44, 24, INK, 'right');
+    this.text(meters(s.depth), 376, 44 - this.depthPulse * 3, 24 + this.depthPulse * 4, this.depthPulse > 0.5 ? '#c0563a' : INK, 'right');
     // 地層の進み（ゴール勾配：次の区切りまでを常に見せる）
     const st = BAL.strata[s.stratum];
     const name = STRATA[s.stratum].name;
@@ -1159,67 +1292,152 @@ export class Game {
   }
 
   // ---- 縁側（その日の結果と、強化）
+  // 上半分は夕方の庭（育った家と設備がいつも見える）。下は「穴の強化」3枚と「庭の設備」
   private drawShop() {
     const s = this.s;
     const p = this.pen;
     const c = this.ctx;
     const H = this.H;
-    c.fillStyle = 'rgba(40,24,14,0.5)';
+    c.fillStyle = PAPER;
     c.fillRect(0, 0, W, H);
     this.btns.push({ x: 0, y: 0, w: W, h: H, fn: () => {} });
-    const top = 10;
-    p.rect(8, top, W - 16, H - top - 10, { fill: PAPER, lw: 3 }, 14);
 
-    // 今日の結果（数字を大きく、文字は少なく）
+    // ---- 夕方の庭
+    const vh = Math.round(Math.max(150, Math.min(230, H * 0.27)));
+    c.save();
+    c.beginPath();
+    c.rect(0, 0, W, vh);
+    c.clip();
+    const shk = this.gardenShake;
+    if (shk > 0) c.translate(rnd(-1, 1) * shk * 5, rnd(-1, 1) * shk * 5);
+    const sky = c.createLinearGradient(0, 0, 0, vh);
+    sky.addColorStop(0, '#f4a96a');
+    sky.addColorStop(1, '#fde2b8');
+    c.fillStyle = sky;
+    c.fillRect(-10, -10, W + 20, vh + 20);
+    p.circle(300, vh - 40, 26, { fill: '#f6c35c', stroke: '#e8a93a', lw: 2 });
+    const gy = vh - 18;
+    c.fillStyle = STRATA[0].color;
+    c.fillRect(-10, gy, W + 20, 40);
+    p.rect(-10, gy - 6, W + 20, 10, { fill: '#7cc46a', lw: 2.2 }, 4);
+    // 家が高くなったら、少し縮めて全部見せる
+    const sc = Math.min(1, (vh - 30) / (s.garden && houseStage(s) >= 5 ? 410 : houseStage(s) >= 2 ? 262 : 170));
+    c.save();
+    c.translate(0, gy);
+    c.scale(sc, sc);
+    c.translate(0, -gy);
+    drawGarden(p, gy, { house: houseStage(s), garden: s.garden, t: this.time, bump: this.buildBump });
+    drawHorita(p, 220, gy, { tier: toolTier(s.toolLv), swing: 0, t: this.time, squash: 0 });
+    if (s.pochiLv > 0) drawPochi(p, 262, gy, { t: this.time, digging: false, tier: pochiTier(s.pochiLv) });
+    c.restore();
+    for (const q of this.shopParticles) {
+      c.globalAlpha = Math.min(1, q.life / q.max + 0.2);
+      c.fillStyle = q.col;
+      c.beginPath();
+      c.arc(q.x, q.y, q.r, 0, Math.PI * 2);
+      c.fill();
+    }
+    c.globalAlpha = 1;
+    c.restore();
+    p.line(0, vh, W, vh, { lw: 3 });
+    // 日付とお金
+    this.text(`${dateOf(s.day)}の夕方`, 14, 18, 14, '#fff8e8', 'left', 'rgba(40,24,14,0.6)');
+    this.text(yen(s.money), W - 14, 20, 22, '#fff8e8', 'right', 'rgba(40,24,14,0.7)');
+    // トシ子さんのひとこと（事実だけ）
+    if (this.shopLine) {
+      const lines = this.wrap(this.shopLine, 13, 200).slice(0, 2);
+      const bw = Math.max(...lines.map((l) => this.measure(l, 13))) + 20;
+      const bx = 96;
+      const by = 36;
+      p.rect(bx, by, bw, lines.length * 17 + 10, { fill: '#fffaf0', lw: 2 }, 9);
+      p.poly([bx + 2, by + 12, bx - 10, by + 20, bx + 2, by + 22], { fill: '#fffaf0', lw: 2 });
+      lines.forEach((ln, i) => this.text(ln, bx + 10, by + 5 + 17 * i + 9, 13));
+      drawToshiko(p, 60, 62, { t: this.time, talking: false });
+    }
+
+    // ---- 今日の結果
     const r = s.last;
-    let y = top + 24;
-    this.text(`${dateOf(s.day)}の夕方`, 24, y, 15, '#6a5444');
-    this.text(yen(s.money), W - 24, y, 18, INK, 'right');
-    y += 20;
+    let y = vh + 8;
     if (r) {
-      this.text(meters(r.depth), 24, y + 24, 34, INK);
-      const dx = 24 + this.measure(meters(r.depth), 34) + 10;
+      this.text(meters(r.depth), 16, y + 18, 28, INK);
+      const dx = 16 + this.measure(meters(r.depth), 28) + 8;
       if (r.newBest) {
         const gain = r.depth - r.prevBest;
-        p.rect(dx, y + 10, 118, 28, { fill: '#d9534a', lw: 2 }, 8);
-        this.text(r.prevBest <= 0 ? 'はじめての記録' : gain > 0.005 ? `記録更新 +${smallMeters(gain)}` : '記録更新', dx + 59, y + 25, 13, '#fffaf0', 'center');
-      } else this.text(`最高 ${meters(s.best)}`, dx, y + 26, 14, '#8a6a4a');
-      y += 50;
+        const label = r.prevBest <= 0 ? 'はじめての記録' : gain > 0.005 ? `記録更新 +${smallMeters(gain)}` : '岩盤の記録更新';
+        const lw = this.measure(label, 12) + 18;
+        const pop = 1 + 0.08 * Math.max(0, Math.sin(this.time * 5));
+        c.save();
+        c.translate(dx + lw / 2, y + 19);
+        c.scale(pop, pop);
+        p.rect(-lw / 2, -12, lw, 24, { fill: '#d9534a', lw: 2 }, 8);
+        this.text(label, 0, 1, 12, '#fffaf0', 'center');
+        c.restore();
+      } else this.text(`最高 ${meters(s.best)}`, dx, y + 20, 13, '#8a6a4a');
+      y += 38;
       if (r.bossK != null) {
         const b = STRATA[r.bossK].boss!;
-        this.text(`${b.name}`, 24, y + 8, 13, '#6a5444');
-        const bw = W - 48 - 150;
-        p.rect(150, y + 1, bw, 14, { fill: '#e6dccb', lw: 2 }, 6);
-        if (r.bossFrac > 0) p.rect(150, y + 1, bw * r.bossFrac, 14, { fill: '#9aa3a3', lw: 2 }, 6);
-        this.text(`${Math.round(r.bossFrac * 100)}%`, W - 24, y + 8, 13, INK, 'right');
-        y += 24;
+        this.text(b.name, 16, y + 7, 12, '#6a5444');
+        const bx = 120;
+        const bw = W - 60 - bx;
+        p.rect(bx, y, bw, 13, { fill: '#e6dccb', lw: 2 }, 6);
+        if (r.bossFrac > 0) p.rect(bx, y, bw * r.bossFrac, 13, { fill: '#9aa3a3', lw: 2 }, 6);
+        this.text(`${Math.round(r.bossFrac * 100)}%`, W - 16, y + 7, 12, INK, 'right');
+        y += 20;
       }
-      this.text(`稼ぎ +${yen(r.earned)}　出土品 ${r.items}${r.fresh ? `（新発見 ${r.fresh}）` : ''}`, 24, y + 6, 13, '#6a5444');
-      y += 18;
+      // 強くなった実感：はじめて割った日と、今日の時刻をくらべる
+      const lap = r.laps.length ? r.laps[r.laps.length - 1] : null;
+      if (lap && lap.now < lap.first * 0.95) {
+        this.text(`${STRATA[lap.k].boss!.name}まで　はじめて ${lap.first.toFixed(0)}秒 → 今日 ${lap.now.toFixed(1)}秒`, 16, y + 7, 12, '#c0563a');
+        y += 18;
+      }
+      this.text(`稼ぎ +${yen(r.earned)}${r.garden > 0 ? `　庭 +${yen(r.garden)}` : ''}　出土品 ${r.items}${r.fresh ? `（新 ${r.fresh}）` : ''}`, 16, y + 7, 12, '#6a5444');
+      y += 20;
     }
-    // トシ子さん（事実だけを言う）
-    if (this.shopLine) {
-      drawToshiko(p, 40, y + 30, { t: this.time, talking: false });
-      const lines = this.wrap(this.shopLine, 14, W - 110);
-      const bh = lines.length * 19 + 12;
-      p.rect(70, y + 10, W - 94, bh, { fill: '#fffaf0', lw: 2 }, 10);
-      lines.forEach((ln, i) => this.text(ln, 82, y + 10 + 6 + 19 * i + 9, 14));
-      y += Math.max(54, bh + 16);
-    } else y += 6;
 
-    // 強化の札（2×2）。札1枚に数字は1つだけ
-    const gap = 10;
-    const cw = (W - 32 - gap) / 2;
-    const by = Math.max(y + 2 * 112 + gap + 12, H - 98);
-    const ch = Math.min(170, (by - 12 - y - gap) / 2);
-    UPGRADE_KINDS.forEach((k, i) => this.drawUpgradeCard(k, 16 + (i % 2) * (cw + gap), y + Math.floor(i / 2) * (ch + gap), cw, ch));
-    y = by;
+    // ---- 穴の強化（今すぐ深く）
+    const bottomH = 70;
+    const yard = this.yardCards();
+    const yardRows = Math.ceil(yard.length / 2);
+    const yardH = yardRows * 62 + (yardRows - 1) * 8;
+    const avail = H - bottomH - y - 18 - 18 - yardH - 16;
+    const ch = Math.max(104, Math.min(132, avail));
+    this.text('穴の強化', 16, y + 8, 12, '#8a6a4a');
+    y += 18;
+    const gap = 8;
+    const cw = (W - 32 - gap * 2) / 3;
+    UPGRADE_KINDS.forEach((k, i) => this.drawUpgradeCard(k, 16 + i * (cw + gap), y, cw, ch));
+    y += ch + 10;
 
-    // 下：図鑑と、次の日へ
+    // ---- 庭の設備（毎晩お金が入る）
+    if (yard.length) {
+      this.text('庭の設備（毎晩 お金が入る）', 16, y + 8, 12, '#8a6a4a');
+      y += 18;
+      const fw = (W - 32 - gap) / 2;
+      yard.forEach((id, i) => this.drawFacilityCard(id, 16 + (i % 2) * (fw + gap), y + Math.floor(i / 2) * 70, fw, 62));
+    }
+
+    // ---- 下：図鑑と、次の日へ
+    const by = H - bottomH + 4;
     const z = zukanCount(s.zukan);
-    this.button(16, y, 110, 52, `図鑑 ${z.found}/${z.total}`, () => (this.modal = 'zukan'), '#e6dccb', 14);
-    this.button(136, y, W - 152, 52, 'あしたも 掘る', () => this.nextDay(), AMBER, 20);
-    this.text(DAY.night, W / 2, y + 66, 11, '#8a7a6a', 'center');
+    this.button(16, by, 104, 48, `図鑑 ${z.found}/${z.total}`, () => (this.modal = 'zukan'), '#e6dccb', 13);
+    this.button(130, by, W - 146, 48, 'あしたも 掘る', () => this.nextDay(), AMBER, 20);
+    this.text(DAY.night, W / 2, by + 60, 10, '#8a7a6a', 'center');
+
+    // 買ったときの数字（札から飛び出す）
+    for (const q of this.shopPops) {
+      c.globalAlpha = Math.min(1, (q.life / q.max) * 2);
+      this.text(q.text, q.x, q.y, q.size, q.col, 'center', '#fffaf0');
+    }
+    c.globalAlpha = 1;
+  }
+
+  /** 縁側に出す設備の札：掘り当てたもの全部と、次に眠っている1つ（「？」） */
+  private yardCards(): FacilityId[] {
+    const s = this.s;
+    const out = FACILITY_IDS.filter((id) => s.found.includes(id));
+    const next = FACILITY_IDS.find((id) => !s.found.includes(id));
+    if (next) out.push(next);
+    return out.slice(0, 4);
   }
 
   private drawUpgradeCard(kind: UpgradeKind, x: number, y: number, w: number, h: number) {
@@ -1228,20 +1446,24 @@ export class Game {
     const c = this.ctx;
     const unlocked = isUnlocked(s, kind);
     const flash = this.cardFlash[kind] ?? 0;
+    // 買った瞬間に札がぴょんと跳ねる
+    const punch = flash > 0 ? Math.sin(Math.min(1, (0.5 - Math.min(0.5, flash)) / 0.5) * Math.PI) * 0.08 : 0;
+    c.save();
+    c.translate(x + w / 2, y + h / 2);
+    c.scale(1 + punch, 1 + punch);
+    c.translate(-(x + w / 2), -(y + h / 2));
     p.rect(x + 2, y + 3, w, h, { fill: 'rgba(59,42,32,0.2)', stroke: 'none' }, 12);
-    p.rect(x, y, w, h, { fill: !unlocked ? '#e2d6c0' : flash > 0 && Math.sin(this.time * 20) > 0 ? '#fff1c4' : '#fffaf0', lw: 2.4 }, 12);
-    const ix = x + 30;
-    const iy = y + 32;
+    p.rect(x, y, w, h, { fill: !unlocked ? '#e2d6c0' : flash > 0.5 && Math.sin(this.time * 20) > 0 ? '#fff1c4' : '#fffaf0', lw: 2.4 }, 12);
+    const ix = x + w / 2;
+    const iy = y + 26;
     if (!unlocked) {
-      this.text('？', ix, iy, 26, '#9a8a7a', 'center');
-      this.text('？？？', x + 58, iy, 16, '#9a8a7a');
-      const cond = kind === 'pochi' ? `最高 ${BAL.pochi.unlockDepth.toFixed(0)}m で` : '岩盤を 割ったら';
-      this.text(cond, x + w / 2, y + h - 30, 13, '#8a7a6a', 'center');
+      this.text('？', ix, iy, 24, '#9a8a7a', 'center');
+      this.text(UPGRADE_LABEL[kind], ix, y + 54, 14, '#9a8a7a', 'center');
+      this.text(`最高 ${BAL.pochi.unlockDepth.toFixed(0)}m で`, ix, y + h - 24, 11, '#8a7a6a', 'center');
+      c.restore();
       return;
     }
     const lv = levelOf(s, kind);
-    // アイコン
-    p.circle(ix, iy, 22, { fill: '#f3e6cc', lw: 2 });
     let now = '';
     let next = '';
     let hint = '';
@@ -1251,13 +1473,13 @@ export class Game {
       now = num(toolPower(lv));
       next = num(toolPower(lv + 1));
       const rest = BAL.tool.tierEvery - (lv % BAL.tool.tierEvery);
-      hint = rest <= 3 ? `あと${rest}Lvで ${toolName(t + 1)}` : toolName(t);
+      hint = rest <= 3 ? `あと${rest}で ${toolName(t + 1)}` : toolName(t);
     } else if (kind === 'bottle') {
       drawBottle(p, bottleTier(lv), ix, iy + 2, 1);
       now = `${bottleSecs(lv)}`;
-      next = `${bottleSecs(lv + 1)}`;
+      next = `${bottleSecs(lv + 1)}秒`;
       hint = bottleName(bottleTier(lv));
-    } else if (kind === 'pochi') {
+    } else {
       c.save();
       c.translate(ix + 4, iy + 12);
       c.scale(-0.9, 0.9);
@@ -1266,35 +1488,110 @@ export class Game {
       now = lv === 0 ? '0' : num(pochiDps(lv));
       next = num(pochiDps(lv + 1));
       const rest = BAL.pochi.tierEvery - (lv % BAL.pochi.tierEvery);
-      hint = lv > 0 && rest <= 3 ? `あと${rest}Lvで ${pochiName(pochiTier(lv) + 1)}` : lv === 0 ? '見てるだけ' : pochiName(pochiTier(lv));
-    } else {
-      drawGift(p, ix, iy + 2);
-      now = `×${satoMult(lv).toFixed(1)}`;
-      next = `×${satoMult(lv + 1).toFixed(1)}`;
-      hint = `次は ${GIFTS[Math.min(lv, GIFTS.length - 1)]}`;
+      hint = lv > 0 && rest <= 3 ? `あと${rest}で 進化` : lv === 0 ? '見てるだけ' : pochiName(pochiTier(lv));
     }
-    this.text(UPGRADE_LABEL[kind], x + 58, y + 22, 17, INK);
-    this.text(`Lv${lv}`, x + w - 12, y + 22, 12, '#8a6a4a', 'right');
-    this.text(hint, x + 58, y + 42, 10, '#8a6a4a');
-    // いま → 次（数字1つ）
-    const unit = { tool: ['力 ', ''], bottle: ['', '秒'], pochi: ['力 ', ''], sato: ['売値 ', ''] }[kind];
-    this.text(`${unit[0]}${now}${unit[1]} → ${next}${unit[1]}`, x + w / 2, y + h - 62, 17, '#c0563a', 'center');
-
+    this.text(`${UPGRADE_LABEL[kind]} Lv${lv}`, ix, y + 52, 13, INK, 'center');
+    this.text(hint, ix, y + 67, 9.5, '#8a6a4a', 'center');
+    this.text(`${now} → ${next}`, ix, y + h - 46, 13, '#c0563a', 'center');
     // 買うボタン
     const cost = costOf(s, kind);
     const can = canBuy(s, kind);
-    const bx = x + 8;
-    const bw = w - 16;
-    const bh = 36;
-    const by = y + h - bh - 8 - (can ? Math.abs(Math.sin(this.time * 6)) * 2 : 0);
-    p.rect(bx, by, bw, bh, { fill: can ? AMBER : '#ece3d2', lw: 2.2 }, 10);
+    const bx = x + 6;
+    const bw = w - 12;
+    const bh = 28;
+    const by = y + h - bh - 6 - (can ? Math.abs(Math.sin(this.time * 6)) * 2 : 0);
+    p.rect(bx, by, bw, bh, { fill: can ? AMBER : '#ece3d2', lw: 2 }, 9);
     if (!can) {
       const fr = Math.min(1, s.money / cost);
-      if (fr > 0.02) p.rect(bx, by, bw * fr, bh, { fill: '#f7dca0', stroke: 'none' }, 10);
-      p.rect(bx, by, bw, bh, { lw: 2.2 }, 10);
+      if (fr > 0.02) p.rect(bx, by, bw * fr, bh, { fill: '#f7dca0', stroke: 'none' }, 9);
+      p.rect(bx, by, bw, bh, { lw: 2 }, 9);
     }
-    this.text(cost === 0 ? 'タダ' : yen(cost), bx + bw / 2, by + bh / 2 + 1, cost === 0 ? 18 : 15, can ? INK : '#8a7a6a', 'center');
-    this.btns.push({ x, y, w, h, fn: () => buy(s, kind) });
+    this.text(cost === 0 ? 'タダ' : yen(cost), bx + bw / 2, by + bh / 2 + 1, cost === 0 ? 15 : 12, can ? INK : '#8a7a6a', 'center');
+    c.restore();
+    this.btns.push({ x, y, w, h, fn: () => this.tryBuy(kind, x + w / 2, y + 40) });
+  }
+
+  private drawFacilityCard(id: FacilityId, x: number, y: number, w: number, h: number) {
+    const s = this.s;
+    const p = this.pen;
+    const c = this.ctx;
+    const info = FACILITY_INFO[id];
+    const found = s.found.includes(id);
+    const lv = s.garden[id];
+    const flash = this.cardFlash[id] ?? 0;
+    const punch = flash > 0 ? Math.sin(Math.min(1, (0.5 - Math.min(0.5, flash)) / 0.5) * Math.PI) * 0.06 : 0;
+    c.save();
+    c.translate(x + w / 2, y + h / 2);
+    c.scale(1 + punch, 1 + punch);
+    c.translate(-(x + w / 2), -(y + h / 2));
+    p.rect(x + 2, y + 3, w, h, { fill: 'rgba(59,42,32,0.2)', stroke: 'none' }, 10);
+    p.rect(x, y, w, h, { fill: !found ? '#e2d6c0' : flash > 0.5 && Math.sin(this.time * 20) > 0 ? '#fff1c4' : lv > 0 ? '#f4fbe8' : '#fffaf0', lw: 2.2 }, 10);
+    if (!found) {
+      this.text('？', x + 22, y + h / 2, 22, '#9a8a7a', 'center');
+      this.text(`${facilityDepth(id)}m に`, x + 44, y + 22, 13, '#8a7a6a');
+      this.text(info.hint, x + 44, y + 42, 11, '#8a7a6a');
+      c.restore();
+      return;
+    }
+    const name = info.names[Math.min(info.names.length - 1, facilityTier(lv))];
+    this.text(lv > 0 ? name : info.names[0], x + 10, y + 15, 13, INK);
+    if (lv > 0) this.text(`Lv${lv}`, x + w - 8, y + 15, 10, '#8a6a4a', 'right');
+    const gain = facilityIncome(id, lv + 1);
+    this.text(lv > 0 ? `毎晩 +${num(facilityIncome(id, lv))} → ${num(gain)}` : `建てると 毎晩 +${num(gain)}`, x + 10, y + 32, 10.5, '#5a8a3a');
+    const cost = facilityCostOf(s, id);
+    const can = canBuild(s, id);
+    const bx = x + 8;
+    const bw = w - 16;
+    const by = y + h - 22 - (can ? Math.abs(Math.sin(this.time * 6)) * 1.5 : 0);
+    p.rect(bx, by, bw, 18, { fill: can ? '#9ccf7a' : '#ece3d2', lw: 1.8 }, 7);
+    if (!can) {
+      const fr = Math.min(1, s.money / cost);
+      if (fr > 0.02) p.rect(bx, by, bw * fr, 18, { fill: '#d8ecc4', stroke: 'none' }, 7);
+      p.rect(bx, by, bw, 18, { lw: 1.8 }, 7);
+    }
+    this.text(`${lv > 0 ? '大きくする' : '建てる'} ${yen(cost)}`, bx + bw / 2, by + 10, 11, can ? INK : '#8a7a6a', 'center');
+    c.restore();
+    this.btns.push({ x, y, w, h, fn: () => this.tryBuild(id, x + w / 2, y + 20) });
+  }
+
+  /** 札を押した（買えたら気持ちよく、買えなければ ぷるっと） */
+  private tryBuy(kind: UpgradeKind, x: number, y: number) {
+    const s = this.s;
+    const before = { tool: toolPower(s.toolLv), bottle: bottleSecs(s.bottleLv), pochi: pochiDps(s.pochiLv) }[kind];
+    if (!buy(s, kind)) {
+      this.denied(kind);
+      return;
+    }
+    const after = { tool: toolPower(s.toolLv), bottle: bottleSecs(s.bottleLv), pochi: pochiDps(s.pochiLv) }[kind];
+    const txt = kind === 'bottle' ? `体力 +${after - before}秒` : before > 0 ? `力 ×${(after / before).toFixed(2)}` : 'いっしょに掘る！';
+    this.shopPop(txt, x, y, '#c0563a');
+    this.burstAt(x, y, 14);
+  }
+
+  private tryBuild(id: FacilityId, x: number, y: number) {
+    const s = this.s;
+    if (!s.found.includes(id)) return;
+    const inc0 = facilityIncome(id, s.garden[id]);
+    if (!build(s, id)) {
+      this.denied(id);
+      return;
+    }
+    this.shopPop(`毎晩 +${num(facilityIncome(id, s.garden[id]) - inc0)}`, x, y, '#5a8a3a');
+    this.burstAt(x, y, 18);
+  }
+
+  private denied(key: UpgradeKind | FacilityId) {
+    this.cardFlash[key] = 0.3;
+    this.sfx.blip();
+  }
+
+  private shopPop(text: string, x: number, y: number, col: string) {
+    this.shopPops.push({ x, y, text, life: 1, max: 1, col, size: 15 });
+  }
+
+  private burstAt(x: number, y: number, n: number) {
+    for (let i = 0; i < n; i++)
+      this.uiParticles.push({ x, y, vx: rnd(-160, 160), vy: rnd(-260, -60), life: 0.7, max: 0.7, col: pick([AMBER, '#fff3b0', '#ffffff', '#e07a5f']), r: rnd(2, 4) });
   }
 
   // ---- 3つ目の岩盤を割ったとき
