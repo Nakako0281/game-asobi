@@ -7,6 +7,13 @@
 - docs/01_research.md : 数値の根拠とタイミング目標。バランスを変えたら必ずこれと照らし合わせる
 - docs/decisions.md : 決定事項。新しく決めたことは1行追記する
 
+## 構成
+- src/balance.ts : 数値と数式（ここだけ）
+- src/logic.ts : ルール本体（画面・音に依存しない。Botからも動く）
+- src/game.ts : 画面・入力・演出 / src/render/ : コードで描く絵 / src/audio.ts : 合成音
+- src/data/ : 地層・出土品・セリフ（テキスト）
+- tools/bot.ts : 自動プレイBot / tests/fun.test.ts : 面白さの回帰テスト
+
 ## ルール
 - アセット（画像・音声ファイル）は使わず、すべてコードで描画・合成する（docs/03_tech_and_art.md）
 - バランスの数値と数式は1か所（balance.ts）にまとめ、ゲーム本体とシミュレーターで共有する
