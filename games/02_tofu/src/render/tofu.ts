@@ -292,6 +292,32 @@ export const FOE_SIZE: Record<string, { w: number; h: number }> = {
 };
 
 /** 薬味の絵（降ってくるとき・豆腐の上） */
+/**
+ * 豆腐の上に積む1段。y はその段の下の面。段の高さを返す
+ * しょうゆは、びんではなく「かかった」しょうゆ（たれて流れる）
+ */
+export function drawStackPiece(p: Pen, kind: string, x: number, y: number, i: number): number {
+  const w = 50 + Math.sin(i * 1.7) * 6;
+  if (kind === 'negi') {
+    for (let j = 0; j < 4; j++) {
+      const dx = (j - 1.5) * (w / 4.2) + Math.sin(i * 3 + j) * 2;
+      p.ellipse(x + dx, y - 5, 6.5, 4.5, { fill: '#9fd36a', lw: 1.6 });
+      p.ellipse(x + dx, y - 5, 2.5, 1.6, { fill: '#e8f5c8', stroke: 'none' });
+    }
+    return 9;
+  }
+  if (kind === 'shoga') {
+    p.ellipse(x, y - 6, w * 0.36, 7, { fill: '#f2d36b', lw: 2 });
+    p.ellipse(x - 6, y - 8, 5, 2.5, { fill: '#fbe9a8', stroke: 'none' });
+    return 11;
+  }
+  // しょうゆ：上にかかって、両はしから たれる
+  p.ellipse(x, y - 2.5, w * 0.48, 4, { fill: '#5a3424', lw: 1.6 });
+  p.line(x - w * 0.4, y - 1, x - w * 0.42, y + 9, { stroke: '#5a3424', lw: 3 });
+  p.line(x + w * 0.3, y - 1, x + w * 0.31, y + 6, { stroke: '#5a3424', lw: 3 });
+  return 5;
+}
+
 export function drawTopping(p: Pen, kind: string, x: number, y: number, sc = 1) {
   const c = p.ctx;
   c.save();

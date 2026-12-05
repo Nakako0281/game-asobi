@@ -53,3 +53,13 @@ export function crumbleDish(stage: string): string {
 
 /** 薬味の名前（豆腐にのる） */
 export const TOPPING_NAME = { negi: 'ネギ', shoga: 'しょうが', shoyu: 'しょうゆ' } as const;
+
+/** 取った薬味の1行（例：薬味5段（ネギ×3・しょうが×2））。なければ空 */
+export function toppingLine(got: readonly (keyof typeof TOPPING_NAME)[]): string {
+  if (!got.length) return '';
+  const parts = (Object.keys(TOPPING_NAME) as (keyof typeof TOPPING_NAME)[])
+    .map((k) => [k, got.filter((g) => g === k).length] as const)
+    .filter(([, n]) => n > 0)
+    .map(([k, n]) => (n > 1 ? `${TOPPING_NAME[k]}×${n}` : TOPPING_NAME[k]));
+  return `薬味${got.length}段（${parts.join('・')}）`;
+}

@@ -3,11 +3,11 @@
 // 手応え（ぷるん、ぎゅっ、ポキッ、音、揺れ、ヒットストップ）は最初の版から入れる（docs/lessons.md）
 import { Sfx } from './audio';
 import { BAL, type ToppingKind } from './balance';
-import { MATERIALS, MATERIAL_BY_ID, TOPPING_NAME, materialAtOrBelow } from './data/materials';
+import { MATERIALS, MATERIAL_BY_ID, TOPPING_NAME, materialAtOrBelow, toppingLine } from './data/materials';
 import { hvText, times } from './format';
 import { type GameEvent, type State, catchTopping, drain, foeOf, newState, press, startRun, step } from './logic';
 import { INK, Pen, paperPattern } from './render/pen';
-import { type Face, drawFoe, drawTofu, drawTopping } from './render/tofu';
+import { type Face, drawFoe, drawStackPiece, drawTofu, drawTopping } from './render/tofu';
 import { clearSave, load, loadPref, save, savePref } from './save';
 
 const W = 390;
@@ -86,6 +86,9 @@ export class Game {
   private resultT = 0;
   private lastTick = -1;
   private comboPulse = 0;
+  private sway = 0; // 積んだ薬味の ゆれ（当たると揺れる）
+  private flyFrom: { x: number; y: number } | null = null; // 取った薬味が飛んでくる元
+  private fly: { kind: ToppingKind; x: number; y: number; t: number } | null = null;
 
   constructor(private cv: HTMLCanvasElement) {
     this.ctx = cv.getContext('2d')!;
@@ -149,6 +152,7 @@ export class Game {
       for (const tp of this.s.toppings) {
         const q = this.toppingPos(tp);
         if (Math.hypot(x - q.x, y - q.y) < 36) {
+          this.flyFrom = q;
           catchTopping(this.s, tp.id);
           return;
         }
@@ -214,7 +218,11 @@ export class Game {
       case 'topping': {
         this.sfx.buy(0);
         this.syV -= 5;
-        this.pops.push({ x: T.x, y: T.y - T.h - 30, text: `${TOPPING_NAME[e.kind]}  かたち +${e.heal}`, col: '#3b8a4a', size: 18, life: 1, max: 1 });
+        // 取った薬味が、豆腐の上（積んだ山のてっぺん）へ飛んでいく
+        const from = this.flyFrom ?? { x: T.x, y: T.y - T.h - 60 };
+        this.fly = { kind: e.kind, x: from.x, y: from.y, t: 0 };
+        this.flyFrom = null;
+        this.pops.push({ x: clamp(from.x, 90, W - 90), y: from.y - 30, text: `${TOPPING_NAME[e.kind]}  かたち +${e.heal}`, col: '#3b8a4a', size: 17, life: 1, max: 1 });
         for (let i = 0; i < 14; i++)
           this.particles.push({ x: T.x + rnd(-30, 30), y: T.y - T.h, vx: rnd(-120, 120), vy: rnd(-260, -60), life: 0.6, max: 0.6, col: pickArr(['#9fd36a', '#fff3b0', '#ffffff']), r: rnd(2, 3.5), g: 700 });
         break;
@@ -234,6 +242,7 @@ export class Game {
         // コンボが続くほど音が上がる
         this.sfx.hit(e.q, e.q === 'just' ? Math.pow(2, Math.min(e.combo - 1, 12) / 12) : 1);
         const top = T.y - T.h;
+        this.sway = Math.max(this.sway, e.q === 'just' ? 0.6 : 1);
         if (e.q === 'just') {
           this.stop = 0.07;
           this.shake = 0.35;
@@ -339,6 +348,12 @@ export class Game {
       if (this.foeBreak.t > 1) this.foeBreak = null;
     }
     this.comboPulse = Math.max(0, this.comboPulse - dt * 3);
+    this.sway = Math.max(0, this.sway - dt * 1.6);
+    if (this.fly && (this.fly.t += dt) >= 0.28) {
+      this.fly = null;
+      this.sway = Math.max(this.sway, 0.5); // 乗ったとき、ぽよんと揺れる
+      this.sfx.tick(this.s.got.length);
+    }
   }
 
   // ---------------------------------------------------------------- 画面の切りかえ
@@ -350,6 +365,8 @@ export class Game {
     this.hvShown = this.s.hv;
     this.face = 'calm';
     this.foeBreak = null;
+    this.fly = null;
+    this.sway = 0;
     this.particles = [];
     this.pops = [];
     this.sy = 0.7;
@@ -362,7 +379,8 @@ export class Game {
     const r = this.s.last;
     if (!r) return;
     const m = materialAtOrBelow(r.hv);
-    const tp = r.toppings.length ? `（${r.toppings.map((k) => TOPPING_NAME[k]).join('と')}のせ）` : '';
+    const tl = toppingLine(r.toppings);
+    const tp = tl ? `（${tl}）` : '';
     const text = `豆腐を鍛えたら「${m.name}」くらい固くなった${tp}。硬さ ${hvText(r.hv)} HV・最大コンボ ${r.maxCombo}\n#豆腐最強をめざす`;
     const nav = navigator as Navigator & { share?: (d: { text: string }) => Promise<void> };
     if (nav.share) nav.share({ text }).catch(() => {});
@@ -508,6 +526,9 @@ export class Game {
         } else {
           // ふりかぶる（ゆっくり離れる）→ 最後の2割で一気に当たる
           d = k < 0.8 ? 150 + 60 * Math.sqrt(k / 0.8) : 210 * (1 - Math.pow((k - 0.8) / 0.2, 2));
+          // 2連・3連は、ふりかぶりながら 来る回数だけ ぴょこぴょこ はずむ（オーナー 2026-12-05：ふつうの攻撃と見分けたい）
+          const n = s.pattern === 'double' ? 2 : s.pattern === 'triple' ? 3 : 0;
+          if (n && k < 0.6) d += 22 * Math.abs(Math.sin((Math.PI * n * k) / 0.6));
         }
         break;
       case 'feint':
@@ -562,25 +583,39 @@ export class Game {
     });
     // 当たるタイミングの目印：豆腐のまわりの「わく」に、外からしぼんでくる わくが重なった瞬間に当たる
     // （オーナー 2026-12-05：目印が豆腐の裏に隠れて見えなかった。docs/playtest_log.md）
+    // わくの大きさは「当たるまでの時間」で決める（どの攻撃でも、同じ速さでしぼむ。音ゲーの定番）
+    // 2連・3連は、2発目以降のわくも外に見えている（何発来るか、いつ来るかが見える）
     if (s.phase === 'fight' && (s.foePhase === 'windup' || s.foePhase === 'feint')) {
-      const k0 = clamp(s.foeT / s.foeDur, 0, 1);
-      // フェイントは途中まで来て戻る（わくには届かない）
-      const k = s.foePhase === 'feint' ? Math.sin(Math.PI * k0) * 0.55 : k0;
       const g = this.guideBox();
-      const sc = 1 + (1 - k) * (s.follow ? 0.45 : 0.9);
+      const L = 0.8; // この秒数でわくから豆腐まで しぼむ
+      const scOf = (t: number) => Math.min(2.3, 1 + (0.9 * t) / L);
+      const frame = (sc: number, alpha: number, col: string, lw: number) => {
+        c.save();
+        c.globalAlpha = alpha;
+        p.rect(g.cx - (g.w / 2) * sc, g.cy - (g.h / 2) * sc, g.w * sc, g.h * sc, { stroke: col, lw }, 10);
+        c.restore();
+      };
       // 止まっているわく（ここに重なったら当たる）
-      c.save();
-      c.globalAlpha = 0.45;
-      p.rect(g.cx - g.w / 2, g.cy - g.h / 2, g.w, g.h, { stroke: '#e0702c', lw: 2 }, 10);
-      c.restore();
-      // しぼんでくるわく
-      c.save();
-      c.globalAlpha = 0.3 + k * 0.6;
-      p.rect(g.cx - (g.w / 2) * sc, g.cy - (g.h / 2) * sc, g.w * sc, g.h * sc, { stroke: k > 0.8 ? '#e0702c' : '#6a7a8a', lw: 3 }, 10);
-      c.restore();
+      frame(1, 0.45, '#e0702c', 2);
+      if (s.foePhase === 'feint') {
+        // フェイントは途中まで来て戻る（わくには届かない）
+        const k = clamp(s.foeT / s.foeDur, 0, 1);
+        frame(1.9 - 0.5 * Math.sin(Math.PI * k), 0.6, '#6a7a8a', 3);
+      } else {
+        const tti = s.foeDur - s.foeT;
+        // あとに続く攻撃のわく（うすく）
+        let t = tti;
+        for (const seg of s.queue) {
+          if (seg.feint) break;
+          t += BAL.timing.justAfter + seg.dur;
+          frame(scOf(t), 0.35, '#6a7a8a', 2);
+        }
+        const near = clamp(1 - tti / L, 0, 1);
+        frame(scOf(tti), 0.3 + near * 0.6, tti < 0.16 ? '#e0702c' : '#6a7a8a', 3);
+      }
     }
     // のせた薬味
-    s.got.forEach((kind, i) => drawTopping(p, kind, T.x - 30 + i * 30, T.y - T.h * this.sy - T.h * 0.18, 0.8));
+    this.drawStack();
     // 相手
     if (s.phase === 'fight' && s.foePhase !== 'broken') {
       const pos = this.foePos();
@@ -644,7 +679,7 @@ export class Game {
     p.rect(86, by + 10, bw, 20, { fill: '#e8e2d2', lw: 2 }, 6);
     const k = s.shape / s.shapeMax;
     if (k > 0) p.rect(86, by + 10, Math.max(8, bw * k), 20, { fill: k < 0.3 ? '#e07a5f' : '#a8d5b0', lw: 2 }, 6);
-    this.text(s.runs < 3 ? 'わくが 豆腐の わくに 重なる瞬間に 押す（空振りすると ふらつく）' : `ジャスト ${s.counts.just} ・ うけた ${s.counts.good} ・ くらった ${s.counts.miss}`, W / 2, by + 52, 13, '#6a6a6a', 'center');
+    this.text(s.runs < 3 ? 'わくが 重なる瞬間に 押す（空振りすると ふらつく）' : `ジャスト ${s.counts.just} ・ うけた ${s.counts.good} ・ くらった ${s.counts.miss}`, W / 2, by + 52, 13, '#6a6a6a', 'center');
     // 最初の数回は、押す場所をはっきり見せる
   }
 
@@ -697,8 +732,8 @@ export class Game {
     this.text(r.dish, W / 2, 74, 15, '#6a6a6a', 'center');
     this.text(`${m.name}くらい`, W / 2, 106, m.name.length > 9 ? 21 : 26, INK, 'center');
     this.text('固い豆腐に なった！', W / 2, 138, 20, INK, 'center');
-    const tpl = r.toppings.length ? `（${r.toppings.map((k: ToppingKind) => TOPPING_NAME[k]).join('と')}のせ）` : '';
-    this.text(`硬さ ${hvText(r.hv)} HV ${tpl}`, W / 2, 166, 14, '#3b6b4a', 'center');
+    const tpl = toppingLine(r.toppings);
+    this.text(`硬さ ${hvText(r.hv)} HV${tpl ? ' ・ ' + tpl : ''}`, W / 2, 166, tpl.length > 16 ? 12 : 14, '#3b6b4a', 'center');
     if (r.newBest && r.prevBest > 0) {
       p.rect(W - 120, 150, 92, 26, { fill: '#e07a5f', lw: 2 }, 6);
       this.text('最高記録！', W - 74, 163, 14, '#fff', 'center');
@@ -755,6 +790,39 @@ export class Game {
     const pad = 8;
     const h = T.h * 1.22; // 前の面＋上の面
     return { cx: T.x, cy: T.y - 4 - h / 2, w: T.w + pad * 2, h: h + pad * 2 };
+  }
+
+  /** 積んだ薬味の、i 段目の下の面の位置（ゆれ込み）。n 段目を指すと山のてっぺん */
+  private stackAt(i: number) {
+    const s = this.s;
+    const T = this.T;
+    const base = T.y - 4 - T.h * this.sy - T.h * 0.11 * this.sy; // 上の面のまん中あたり
+    let y = base;
+    const hs = { negi: 9, shoga: 11, shoyu: 5 } as const;
+    // 高くなりすぎたら、段を詰める（画面の上の相手に届かないように）
+    const total = s.got.reduce((a, k) => a + hs[k], 0);
+    const squeeze = total > 140 ? 140 / total : 1;
+    for (let j = 0; j < i && j < s.got.length; j++) y -= hs[s.got[j]] * squeeze;
+    const lean = this.sway * Math.sin(this.time * 14) * (base - y) * 0.08;
+    return { x: T.x + Math.sin(i * 2.3) * 3 + lean, y, squeeze };
+  }
+
+  /** 取った薬味は、取るたびに豆腐の上に積み重なる（飛んでいる最中の1つは まだ積まない） */
+  private drawStack() {
+    const p = this.pen;
+    const s = this.s;
+    const n = s.got.length - (this.fly ? 1 : 0);
+    for (let i = 0; i < n; i++) {
+      const q = this.stackAt(i);
+      drawStackPiece(p, s.got[i], q.x, q.y, i);
+    }
+    if (this.fly) {
+      const k = clamp(this.fly.t / 0.28, 0, 1);
+      const to = this.stackAt(n);
+      const x = this.fly.x + (to.x - this.fly.x) * k;
+      const y = this.fly.y + (to.y - 6 - this.fly.y) * k - Math.sin(Math.PI * k) * 40;
+      drawTopping(p, this.fly.kind, x, y, 1.3 - 0.4 * k);
+    }
   }
 
   private drawFalling() {

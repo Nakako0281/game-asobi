@@ -294,7 +294,7 @@ export function catchTopping(s: State, id: number): boolean {
   const heal = BAL.topping.kinds[tp.kind].heal;
   s.shape = Math.min(s.shapeMax, s.shape + heal);
   s.tiredUntil = Math.max(s.tiredUntil, s.runT + BAL.topping.busy);
-  if (!s.got.includes(tp.kind)) s.got.push(tp.kind);
+  s.got.push(tp.kind); // 取った順に、豆腐の上に積み重なる
   s.events.push({ t: 'topping', kind: tp.kind, heal });
   return true;
 }
