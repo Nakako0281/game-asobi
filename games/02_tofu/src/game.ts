@@ -545,16 +545,6 @@ export class Game {
     const H = this.H;
     // まな板
     p.rect(T.x - 100, T.y - 4, 200, 14, { fill: '#e8d3ad', lw: 2.4 }, 4);
-    // 当たるタイミングの目印（ふりかぶっている間、輪がしぼんでいく）
-    if (s.phase === 'fight' && (s.foePhase === 'windup' || s.foePhase === 'feint')) {
-      const k0 = clamp(s.foeT / s.foeDur, 0, 1);
-      const k = s.foePhase === 'feint' ? Math.sin(Math.PI * k0) * 0.55 : k0;
-      const r = 30 + (1 - k) * (s.follow ? 45 : 90);
-      c.save();
-      c.globalAlpha = 0.25 + k * 0.5;
-      p.ellipse(T.x, T.y - T.h * 0.5, r * 1.15, r, { stroke: k > 0.8 ? '#e0702c' : '#6a7a8a', lw: 3 });
-      c.restore();
-    }
     // 豆腐
     const crumble = s.phase === 'over' && !s.last?.cleared;
     const sink = crumble ? clamp(1 - this.crumbleT / 1.6, 0, 1) : 0;
@@ -570,6 +560,25 @@ export class Game {
       face: this.braceT > 0 && this.face === 'calm' ? 'brace' : this.face,
       t: this.time,
     });
+    // 当たるタイミングの目印：豆腐のまわりの「わく」に、外からしぼんでくる わくが重なった瞬間に当たる
+    // （オーナー 2026-12-05：目印が豆腐の裏に隠れて見えなかった。docs/playtest_log.md）
+    if (s.phase === 'fight' && (s.foePhase === 'windup' || s.foePhase === 'feint')) {
+      const k0 = clamp(s.foeT / s.foeDur, 0, 1);
+      // フェイントは途中まで来て戻る（わくには届かない）
+      const k = s.foePhase === 'feint' ? Math.sin(Math.PI * k0) * 0.55 : k0;
+      const g = this.guideBox();
+      const sc = 1 + (1 - k) * (s.follow ? 0.45 : 0.9);
+      // 止まっているわく（ここに重なったら当たる）
+      c.save();
+      c.globalAlpha = 0.45;
+      p.rect(g.cx - g.w / 2, g.cy - g.h / 2, g.w, g.h, { stroke: '#e0702c', lw: 2 }, 10);
+      c.restore();
+      // しぼんでくるわく
+      c.save();
+      c.globalAlpha = 0.3 + k * 0.6;
+      p.rect(g.cx - (g.w / 2) * sc, g.cy - (g.h / 2) * sc, g.w * sc, g.h * sc, { stroke: k > 0.8 ? '#e0702c' : '#6a7a8a', lw: 3 }, 10);
+      c.restore();
+    }
     // のせた薬味
     s.got.forEach((kind, i) => drawTopping(p, kind, T.x - 30 + i * 30, T.y - T.h * this.sy - T.h * 0.18, 0.8));
     // 相手
@@ -635,9 +644,8 @@ export class Game {
     p.rect(86, by + 10, bw, 20, { fill: '#e8e2d2', lw: 2 }, 6);
     const k = s.shape / s.shapeMax;
     if (k > 0) p.rect(86, by + 10, Math.max(8, bw * k), 20, { fill: k < 0.3 ? '#e07a5f' : '#a8d5b0', lw: 2 }, 6);
-    this.text(s.runs < 3 ? '当たる瞬間に 押して ふんばる（空振りすると ふらつく）' : `ジャスト ${s.counts.just} ・ うけた ${s.counts.good} ・ くらった ${s.counts.miss}`, W / 2, by + 52, 13, '#6a6a6a', 'center');
+    this.text(s.runs < 3 ? 'わくが 豆腐の わくに 重なる瞬間に 押す（空振りすると ふらつく）' : `ジャスト ${s.counts.just} ・ うけた ${s.counts.good} ・ くらった ${s.counts.miss}`, W / 2, by + 52, 13, '#6a6a6a', 'center');
     // 最初の数回は、押す場所をはっきり見せる
-    if (s.runs < 2 && s.phase === 'fight' && s.foePhase === 'windup' && s.foeT / s.foeDur > 0.6) this.text('いま！', T.x, T.y - T.h - 70, 22, '#e0702c', 'center', CREAM);
   }
 
   /** 硬度計（右の縦の目盛り。対数）。いまの硬さと、最高記録の旗 */
@@ -741,6 +749,14 @@ export class Game {
   // ---------------------------------------------------------------- 部品
 
   /** 降ってくる薬味（光っている。押すと取れる）。押せるものなので、帯より手前に描く */
+  /** 豆腐（上の面まで）を囲む わく。押しているときにつぶれても動かないよう、ふだんの大きさで決める */
+  private guideBox() {
+    const T = this.T;
+    const pad = 8;
+    const h = T.h * 1.22; // 前の面＋上の面
+    return { cx: T.x, cy: T.y - 4 - h / 2, w: T.w + pad * 2, h: h + pad * 2 };
+  }
+
   private drawFalling() {
     const p = this.pen;
     const c = this.ctx;
