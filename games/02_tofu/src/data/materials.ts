@@ -23,14 +23,13 @@ export const MATERIALS: Material[] = [
   { id: 'jyuen', name: '10円玉', hv: 60, stage: '台所' },
   { id: 'pan', name: '鉄のフライパン', hv: 120, stage: '台所' },
   { id: 'otama', name: 'ステンレスのおたま', hv: 200, stage: '台所' },
+  { id: 'ireba', name: '入れ歯', hv: 350, stage: '台所' },
+  { id: 'koppu', name: 'ガラスのコップ', hv: 550, stage: '台所' },
   { id: 'hocho', name: '包丁', hv: 600, stage: '台所' },
-  // ここから先は M0 では相手として出てこない（硬度表で「この先」として見せる）
-  { id: 'tooth', name: '歯', hv: 350, stage: '？' },
-  { id: 'glass', name: 'ガラス', hv: 550, stage: '？' },
-  { id: 'quartz', name: '水晶', hv: 1100, stage: '？' },
-  { id: 'carbide', name: '超硬合金', hv: 1800, stage: '豆腐工場' },
-  { id: 'sapphire', name: 'サファイア', hv: 2200, stage: '？' },
-  { id: 'diamond', name: 'ダイヤモンド', hv: 10000, stage: '？' },
+  { id: 'quartz', name: '水晶', hv: 1100, stage: '豆腐工場' },
+  { id: 'carbide', name: '超硬合金のプレス機', hv: 1800, stage: '豆腐工場' },
+  { id: 'sapphire', name: 'サファイア', hv: 2200, stage: '豆腐工場' },
+  { id: 'diamond', name: 'ダイヤモンドカッター', hv: 10000, stage: '豆腐工場' },
 ].sort((a, b) => a.hv - b.hv);
 
 export const MATERIAL_BY_ID: Record<string, Material> = Object.fromEntries(MATERIALS.map((m) => [m.id, m]));
@@ -49,12 +48,8 @@ export function nextMaterial(hv: number): Material | null {
 
 /** 崩れたときの料理（どこで崩れたかで変わる）。説明文は出さず、この1行だけ */
 export function crumbleDish(stage: string): string {
-  return stage === '食卓' ? '冷奴に なりました' : '麻婆豆腐の 具に なりました';
+  return stage === '食卓' ? '冷奴に なりました' : stage === '台所' ? '麻婆豆腐の 具に なりました' : '工場で 製品に なりました';
 }
 
-/** 強化の名前と、短い説明（札に出す。数字は別に出す） */
-export const UPGRADE_INFO = {
-  nigari: { name: 'にがり', what: 'はじめの硬さ' },
-  omoshi: { name: '重し', what: '1回で固くなる' },
-  size: { name: '大きさ', what: 'かたち' },
-} as const;
+/** 薬味の名前（豆腐にのる） */
+export const TOPPING_NAME = { negi: 'ネギ', shoga: 'しょうが', shoyu: 'しょうゆ' } as const;

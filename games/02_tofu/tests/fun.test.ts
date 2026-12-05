@@ -1,12 +1,13 @@
-// 面白さの回帰テスト（M0）：芯のテンポがくずれていないかを、自動プレイBotで確かめる
-// 目標と根拠は docs/concept.md「M0 のタイミング目標」。M0 は芯を確かめる版なので、範囲は広めにとる
+// 面白さの回帰テスト（M1）：点数が腕前で決まるか、を自動プレイBotで確かめる
+// 目標と根拠は docs/concept.md「M1 のタイミング目標」
 import { describe, expect, it } from 'vitest';
 import { judge } from '../src/logic';
-import { median, runBot } from '../tools/bot';
+import { type Catch, type Skill, median, runBot } from '../tools/bot';
 
-const seeds = [1, 2, 3];
-const normals = seeds.map((seed) => runBot({ skill: 'normal', seed }));
-const med = (f: (r: (typeof normals)[0]) => number) => median(normals, f);
+const N = 30;
+const runsOf = (skill: Skill, c: Catch = 'safe') => runBot({ skill, catch: c, seed: 1, runs: N }).runs;
+const scoreOf = (skill: Skill, c: Catch = 'safe') => median(runsOf(skill, c), (r) => r.hv);
+const normal = runsOf('normal');
 
 describe('受け方', () => {
   it('当たる直前に押すとジャスト、早すぎると「うけた」、もっと早いと「くらった」', () => {
@@ -18,44 +19,45 @@ describe('受け方', () => {
   });
 });
 
-describe('1回の挑戦（ふつうの人）', () => {
-  it('1回目は15〜40秒で崩れる（最初の失敗は早く、軽く：Juul 2009）', () => {
-    const v = med((r) => r.runs[0].secs);
-    expect(v).toBeGreaterThanOrEqual(15);
-    expect(v).toBeLessThanOrEqual(40);
+describe('点数は腕前で決まる（強化はない）', () => {
+  it('上手な人 ＞ ふつうの人 ＞ 雑な人', () => {
+    const sharp = scoreOf('sharp');
+    const norm = median(normal, (r) => r.hv);
+    const rough = scoreOf('rough');
+    expect(sharp).toBeGreaterThan(norm * 10);
+    expect(norm).toBeGreaterThan(rough * 3);
   });
 
-  it('1回目のあと、台所で2つ以上買える', () => {
-    expect(med((r) => r.runs[0].buys.length)).toBeGreaterThanOrEqual(2);
+  it('連打する人は、ほとんど固くならない（プリンまで）', () => {
+    expect(scoreOf('mash', 'never')).toBeLessThan(0.012);
   });
 
-  it('1回の長さは まん中で20〜60秒', () => {
-    const v = med((r) => median(r.runs, (x) => x.secs));
-    expect(v).toBeGreaterThanOrEqual(20);
-    expect(v).toBeLessThanOrEqual(60);
+  it('一定の間隔で押す人も、ほとんど固くならない（攻撃のリズムが毎回ちがう）', () => {
+    expect(scoreOf('metronome', 'never')).toBeLessThan(0.012);
   });
 
-  it('割り箸（食卓のボス）は 2〜7分で折れる', () => {
-    const v = med((r) => r.tableT ?? 1e9);
-    expect(v).toBeGreaterThanOrEqual(120);
-    expect(v).toBeLessThanOrEqual(420);
-  });
-
-  it('包丁（M0 のクリア）は 8〜25分', () => {
-    const v = med((r) => r.clearT ?? 1e9);
-    expect(v).toBeGreaterThanOrEqual(480);
-    expect(v).toBeLessThanOrEqual(1500);
+  it('上手な人の上位1割は、包丁より先まで行ける（めざす先がある）', () => {
+    const hv = runsOf('sharp').map((r) => r.hv).sort((a, b) => a - b);
+    expect(hv[Math.floor(N * 0.9)]).toBeGreaterThan(600);
   });
 });
 
-describe('うまく押すと得をする', () => {
-  it('上手な人は、ふつうの人より早く包丁を折る', () => {
-    const sharp = median(seeds, (seed) => runBot({ skill: 'sharp', seed }).clearT ?? 1e9);
-    expect(sharp).toBeLessThan(med((r) => r.clearT ?? 1e9));
+describe('1回の挑戦（ふつうの人）', () => {
+  it('1回の長さは まん中で25〜90秒', () => {
+    const v = median(normal, (r) => r.secs);
+    expect(v).toBeGreaterThanOrEqual(25);
+    expect(v).toBeLessThanOrEqual(90);
   });
 
-  it('連打では受けられない（連打する人は、ふつうの人より割り箸が遅い）', () => {
-    const mash = median(seeds, (seed) => runBot({ skill: 'mash', seed, maxT: 900 }).tableT ?? 1e9);
-    expect(mash).toBeGreaterThan(med((r) => r.tableT ?? 1e9));
+  it('ふつうの人の点数は、まん中で消しゴム〜鉛のおもり（0.1〜5）', () => {
+    const v = median(normal, (r) => r.hv);
+    expect(v).toBeGreaterThanOrEqual(0.1);
+    expect(v).toBeLessThanOrEqual(5);
+  });
+});
+
+describe('薬味（取るか取らないか）', () => {
+  it('攻撃の合間に薬味を取ると、取らないより点数が上がる', () => {
+    expect(median(normal, (r) => r.hv)).toBeGreaterThan(scoreOf('normal', 'never') * 3);
   });
 });

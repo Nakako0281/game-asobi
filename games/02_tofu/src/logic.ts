@@ -1,13 +1,14 @@
 // ルール本体。画面にも音にも依存しない（Bot からも動く）
-// 1回の挑戦 = 豆腐1丁。相手に叩かれるたびに水が抜けて固くなる。受けそこねると「かたち」が減り、0 で崩れる
-// 崩れても失うものはない（大豆と台所の強化、最高記録は残る）
-import { BAL, type Foe, type UpgradeKind, UPGRADE_KINDS, hardenG, shapeMax, startHv, upgradeCost } from './balance';
+// 1回の挑戦 = 豆腐1丁。毎回同じ豆腐・同じ条件で始まる（強化なし。結果は腕前だけで決まる）
+// 相手に叩かれるたびに水が抜けて固くなる。当たる瞬間にふんばる（ジャスト）と大きく固くなり、続けるとコンボで伸びる
+// 受けそこねると「かたち」が減り、0 で崩れる。ときどき降ってくる薬味を取ると回復する（取るのも「押す」なので危険もある）
+import { BAL, type Foe, type Pattern, type ToppingKind, TOPPING_KINDS, hardenMult } from './balance';
 import { MATERIALS, MATERIAL_BY_ID, crumbleDish } from './data/materials';
 
-export const SAVE_VERSION = 1;
+export const SAVE_VERSION = 2;
 
 export type Phase = 'fight' | 'over';
-export type FoePhase = 'enter' | 'rest' | 'windup' | 'impact' | 'recover' | 'broken';
+export type FoePhase = 'enter' | 'rest' | 'windup' | 'feint' | 'impact' | 'recover' | 'broken';
 export type Quality = 'just' | 'good' | 'miss';
 
 export interface RunResult {
@@ -16,35 +17,54 @@ export interface RunResult {
   newBest: boolean;
   cleared: boolean;
   dish: string;
-  beans: number;
   secs: number;
   /** 折った相手の数 */
   broke: number;
   counts: Record<Quality, number>;
+  maxCombo: number;
+  /** のせた薬味（取った順、重なりなし） */
+  toppings: ToppingKind[];
+}
+
+export interface Topping {
+  id: number;
+  kind: ToppingKind;
+  /** 横の位置（0〜1） */
+  x: number;
+  /** 落ちはじめてからの秒数 */
+  t: number;
+  /** 落ちきるまでの秒数 */
+  fall: number;
+}
+
+interface Segment {
+  dur: number;
+  feint: boolean;
 }
 
 export type GameEvent =
   | { t: 'enter'; idx: number }
-  | { t: 'windup'; idx: number; dur: number }
+  | { t: 'attack'; pattern: Pattern }
+  | { t: 'windup'; idx: number; dur: number; follow: boolean }
+  | { t: 'feint' }
   | { t: 'strike'; idx: number }
   | { t: 'brace'; ok: boolean }
-  | { t: 'hit'; q: Quality; mult: number; dmg: number; beans: number }
+  | { t: 'whiff' }
+  | { t: 'hit'; q: Quality; mult: number; dmg: number; combo: number }
+  | { t: 'comboBreak'; combo: number }
   | { t: 'pass'; id: string }
-  | { t: 'break'; idx: number; reward: number }
-  | { t: 'over'; r: RunResult }
-  | { t: 'buy'; kind: UpgradeKind; lv: number };
+  | { t: 'break'; idx: number }
+  | { t: 'toppingSpawn'; id: number }
+  | { t: 'topping'; kind: ToppingKind; heal: number }
+  | { t: 'over'; r: RunResult };
 
 export interface State {
   v: number;
   seed: number;
   // ずっと残るもの
-  beans: number;
-  lv: Record<UpgradeKind, number>;
   best: number;
+  bestCombo: number;
   runs: number;
-  /** これまでに折ったことのある、いちばん先の相手 */
-  farthest: number;
-  cleared: boolean;
   last: RunResult | null;
   // 1回の挑戦のあいだだけのもの
   phase: Phase;
@@ -55,71 +75,97 @@ export interface State {
   foePhase: FoePhase;
   foeT: number;
   foeDur: number;
-  /** 2連続の攻撃の、残りの回数 */
-  strikesLeft: number;
+  /** いまの攻撃の型（見た目用） */
+  pattern: Pattern;
+  /** このあとに続く攻撃（連続・フェイントのあとの本当の攻撃） */
+  queue: Segment[];
+  /** いまのふりかぶりが、連続攻撃の2発目以降か */
+  follow: boolean;
   impactAt: number;
   runT: number;
-  runBeans: number;
   runBroke: number;
   counts: Record<Quality, number>;
+  combo: number;
+  maxCombo: number;
   /** 最後に「効いた」押し（ふんばり）の時刻 */
   lastPress: number;
-  /** 最後に押した時刻（効かなかった押しもふくむ） */
-  lastTry: number;
+  /** この時刻まではふらついていて、押しても効かない（空振り・薬味を取った直後） */
+  tiredUntil: number;
+  toppings: Topping[];
+  toppingTimer: number;
+  nextToppingId: number;
+  got: ToppingKind[];
   events: GameEvent[];
 }
-
-const zeroLv = (): Record<UpgradeKind, number> => Object.fromEntries(UPGRADE_KINDS.map((k) => [k, 0])) as Record<UpgradeKind, number>;
 
 export function newState(seed = 1): State {
   const s: State = {
     v: SAVE_VERSION,
     seed: seed >>> 0 || 1,
-    beans: 0,
-    lv: zeroLv(),
     best: 0,
+    bestCombo: 0,
     runs: 0,
-    farthest: -1,
-    cleared: false,
     last: null,
     phase: 'over',
     hv: BAL.startHv,
     shape: 0,
-    shapeMax: 0,
+    shapeMax: BAL.shapeMax,
     foeIdx: 0,
     foePhase: 'enter',
     foeT: 0,
     foeDur: 0,
-    strikesLeft: 0,
+    pattern: 'normal',
+    queue: [],
+    follow: false,
     impactAt: -9,
     runT: 0,
-    runBeans: 0,
     runBroke: 0,
     counts: { just: 0, good: 0, miss: 0 },
+    combo: 0,
+    maxCombo: 0,
     lastPress: -9,
-    lastTry: -9,
+    tiredUntil: -9,
+    toppings: [],
+    toppingTimer: 0,
+    nextToppingId: 1,
+    got: [],
     events: [],
   };
   startRun(s);
   return s;
 }
 
-/** セーブから戻す（版が違えば捨てる） */
+/** セーブから戻す（版が違えば、最高記録だけ引きつぐ） */
 export function migrate(raw: unknown): State | null {
   const o = raw as Partial<State> | null;
-  if (!o || o.v !== SAVE_VERSION) return null;
-  const s = { ...newState(o.seed ?? 1), ...o, events: [] } as State;
-  s.lv = { ...zeroLv(), ...(o.lv ?? {}) };
-  if (s.phase === 'fight') startRun(s); // 途中で閉じた挑戦は、最初からやり直し（何も失わない）
+  if (!o) return null;
+  const s = newState(o.seed ?? 1);
+  if (o.v !== SAVE_VERSION) {
+    s.best = typeof o.best === 'number' ? o.best : 0;
+    return s;
+  }
+  s.best = o.best ?? 0;
+  s.bestCombo = o.bestCombo ?? 0;
+  s.runs = o.runs ?? 0;
+  s.last = o.last ?? null;
   return s;
 }
 
-function rand(s: State): number {
+export function rand(s: State): number {
   // mulberry32
   let t = (s.seed = (s.seed + 0x6d2b79f5) >>> 0);
   t = Math.imul(t ^ (t >>> 15), t | 1);
   t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
   return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+}
+
+const between = (s: State, [a, b]: [number, number]) => a + (b - a) * rand(s);
+
+function pickWeighted<K extends string>(s: State, w: Partial<Record<K, number>>): K {
+  const keys = Object.keys(w) as K[];
+  let r = rand(s) * keys.reduce((a, k) => a + (w[k] ?? 0), 0);
+  for (const k of keys) if ((r -= w[k] ?? 0) <= 0) return k;
+  return keys[keys.length - 1];
 }
 
 export function foeOf(s: State): Foe {
@@ -128,24 +174,27 @@ export function foeOf(s: State): Foe {
 
 export function startRun(s: State) {
   s.phase = 'fight';
-  s.hv = startHv(s.lv.nigari);
-  s.shapeMax = shapeMax(s.lv.size);
+  s.hv = BAL.startHv;
+  s.shapeMax = BAL.shapeMax;
   s.shape = s.shapeMax;
   s.foeIdx = 0;
   s.runT = 0;
-  s.runBeans = 0;
   s.runBroke = 0;
   s.counts = { just: 0, good: 0, miss: 0 };
+  s.combo = 0;
+  s.maxCombo = 0;
   s.lastPress = -9;
-  s.lastTry = -9;
+  s.tiredUntil = -9;
   s.impactAt = -9;
+  s.queue = [];
+  s.toppings = [];
+  s.toppingTimer = BAL.topping.first;
+  s.got = [];
   enterFoe(s);
 }
 
 function enterFoe(s: State) {
-  s.foePhase = 'enter';
-  s.foeT = 0;
-  s.foeDur = BAL.enterTime;
+  setPhase(s, 'enter', BAL.enterTime);
   s.events.push({ t: 'enter', idx: s.foeIdx });
 }
 
@@ -155,18 +204,99 @@ function setPhase(s: State, p: FoePhase, dur: number) {
   s.foeDur = dur;
 }
 
-/** ふりかぶる時間。もう豆腐のほうが固い相手は、おびえて速く来る（強くなった実感：一撃でどんどん折れる） */
-function windupOf(s: State, f: Foe): number {
-  return s.hv >= f.hv ? f.windup * 0.55 : f.windup;
+/** 攻撃の型から、ふりかぶりの並びを作る */
+function buildAttack(s: State, f: Foe): Segment[] {
+  const P = BAL.pattern;
+  // もう豆腐のほうが固い相手は、おびえて ふつうに1回だけ打つ（強くなった実感：一撃でどんどん折れる）
+  if (s.hv >= f.hv) {
+    s.pattern = 'normal';
+    return [{ dur: f.windup * 0.7, feint: false }];
+  }
+  const pat = pickWeighted(s, f.patterns);
+  s.pattern = pat;
+  const w = f.windup;
+  switch (pat) {
+    case 'quick':
+      return [{ dur: w * P.quick, feint: false }];
+    case 'slow':
+      return [{ dur: w * P.slow, feint: false }];
+    case 'double':
+      return [
+        { dur: w, feint: false },
+        { dur: between(s, P.doubleGap), feint: false },
+      ];
+    case 'triple':
+      return [
+        { dur: w, feint: false },
+        { dur: between(s, P.tripleGap), feint: false },
+        { dur: between(s, P.tripleGap), feint: false },
+      ];
+    case 'feint':
+      return [
+        { dur: P.feintTime, feint: true },
+        { dur: w * (0.6 + 0.5 * rand(s)), feint: false },
+      ];
+    default:
+      return [{ dur: w, feint: false }];
+  }
 }
 
-/** 画面を押した（ふんばる）。前に押してから cooldown 秒たっていないと効かず、待ち時間もやり直し（連打では受けられない） */
+function nextSegment(s: State) {
+  const seg = s.queue.shift();
+  if (!seg) {
+    setPhase(s, 'recover', 0.25);
+    return;
+  }
+  if (seg.feint) {
+    setPhase(s, 'feint', seg.dur);
+    s.events.push({ t: 'feint' });
+  } else {
+    setPhase(s, 'windup', seg.dur);
+    s.events.push({ t: 'windup', idx: s.foeIdx, dur: seg.dur, follow: s.follow });
+  }
+}
+
+/**
+ * 画面を押した（ふんばる）。ふらついている間は効かない
+ * まだ何も当たっていないのにもう一度押すと、前の押しは空振りになって ふらつく（連打では受けられない）
+ */
 export function press(s: State) {
   if (s.phase !== 'fight') return;
-  const ok = s.runT - s.lastTry >= BAL.timing.cooldown;
-  s.lastTry = s.runT;
+  if (s.lastPress >= 0 && s.runT >= s.tiredUntil) {
+    whiff(s);
+    s.events.push({ t: 'brace', ok: false });
+    return;
+  }
+  const ok = s.runT >= s.tiredUntil;
   if (ok) s.lastPress = s.runT;
   s.events.push({ t: 'brace', ok });
+}
+
+function whiff(s: State) {
+  s.lastPress = -9;
+  s.tiredUntil = s.runT + BAL.timing.tired;
+  s.events.push({ t: 'whiff' });
+}
+
+/** 押したのに、何も当たらないまま時間がたった（空振り）→ ふらつく */
+function checkWhiff(s: State) {
+  if (s.lastPress < 0 || s.runT - s.lastPress <= BAL.timing.goodBefore + BAL.timing.justAfter) return;
+  whiff(s);
+}
+
+/** 薬味を取る。取ると回復するが、これも「押す」なので、しばらくふんばれない */
+export function catchTopping(s: State, id: number): boolean {
+  if (s.phase !== 'fight') return false;
+  const i = s.toppings.findIndex((x) => x.id === id);
+  if (i < 0) return false;
+  const tp = s.toppings[i];
+  s.toppings.splice(i, 1);
+  const heal = BAL.topping.kinds[tp.kind].heal;
+  s.shape = Math.min(s.shapeMax, s.shape + heal);
+  s.tiredUntil = Math.max(s.tiredUntil, s.runT + BAL.topping.busy);
+  if (!s.got.includes(tp.kind)) s.got.push(tp.kind);
+  s.events.push({ t: 'topping', kind: tp.kind, heal });
+  return true;
 }
 
 /** 当たった瞬間から見て、押したのがどれだけ前だったかで受け方が決まる */
@@ -179,43 +309,40 @@ export function judge(dt: number): Quality {
 
 function resolveHit(s: State) {
   const f = foeOf(s);
-  const q = judge(s.impactAt - s.lastPress);
+  const q = s.lastPress < 0 ? 'miss' : judge(s.impactAt - s.lastPress);
+  s.lastPress = -9; // 1回の押しで受けられるのは1発だけ
   const h = BAL.hit[q];
+  if (q === 'just') {
+    s.combo++;
+    s.maxCombo = Math.max(s.maxCombo, s.combo);
+  } else {
+    if (s.combo >= 3) s.events.push({ t: 'comboBreak', combo: s.combo });
+    s.combo = 0;
+  }
   const before = s.hv;
-  const mult = Math.exp(hardenG(s.lv.omoshi) * h.gain);
+  const mult = hardenMult(h.gain, s.combo);
   s.hv *= mult;
   const dmg = f.dmg * h.dmg;
   s.shape = Math.max(0, s.shape - dmg);
-  const beans = Math.round(f.reward * h.beans);
-  s.beans += beans;
-  s.runBeans += beans;
   s.counts[q]++;
-  s.events.push({ t: 'hit', q, mult, dmg, beans });
+  s.events.push({ t: 'hit', q, mult, dmg, combo: s.combo });
   // 硬度表の物を越えた
   for (const m of MATERIALS) if (m.hv > before && m.hv <= s.hv) s.events.push({ t: 'pass', id: m.id });
   // 相手より固くなっていたら、相手が折れる
   if (s.hv >= f.hv) {
-    s.beans += f.reward;
-    s.runBeans += f.reward;
     s.runBroke++;
-    s.farthest = Math.max(s.farthest, s.foeIdx);
-    s.events.push({ t: 'break', idx: s.foeIdx, reward: f.reward });
+    s.queue = [];
+    s.events.push({ t: 'break', idx: s.foeIdx });
     setPhase(s, 'broken', BAL.breakTime);
-    if (s.foeIdx === BAL.foes.length - 1) {
-      s.cleared = true;
-      endRun(s, true);
-    }
+    if (s.foeIdx === BAL.foes.length - 1) endRun(s, true);
     return;
   }
   if (s.shape <= 0) {
     endRun(s, false);
     return;
   }
-  if (s.strikesLeft > 0) {
-    s.strikesLeft--;
-    setPhase(s, 'windup', 0.35);
-    s.events.push({ t: 'windup', idx: s.foeIdx, dur: 0.35 });
-  } else setPhase(s, 'recover', 0.25);
+  s.follow = true;
+  nextSegment(s);
 }
 
 function endRun(s: State, cleared: boolean) {
@@ -225,39 +352,56 @@ function endRun(s: State, cleared: boolean) {
     prevBest: s.best,
     newBest: s.hv > s.best,
     cleared,
-    dish: cleared ? '包丁より 固く なりました' : crumbleDish(stage),
-    beans: s.runBeans,
+    dish: cleared ? 'ダイヤモンドより 固く なりました' : crumbleDish(stage),
     secs: s.runT,
     broke: s.runBroke,
     counts: { ...s.counts },
+    maxCombo: s.maxCombo,
+    toppings: [...s.got],
   };
   s.best = Math.max(s.best, s.hv);
+  s.bestCombo = Math.max(s.bestCombo, s.maxCombo);
   s.runs++;
   s.last = r;
   s.phase = 'over';
+  s.toppings = [];
   s.events.push({ t: 'over', r });
+}
+
+function stepToppings(s: State, dt: number) {
+  for (const tp of s.toppings) tp.t += dt;
+  s.toppings = s.toppings.filter((tp) => tp.t < tp.fall); // 落ちきったら、そのまま消える（失うものはない）
+  if ((s.toppingTimer -= dt) <= 0) {
+    s.toppingTimer = between(s, BAL.topping.interval);
+    const kind = pickWeighted(s, Object.fromEntries(TOPPING_KINDS.map((k) => [k, BAL.topping.kinds[k].weight])) as Record<ToppingKind, number>);
+    const id = s.nextToppingId++;
+    s.toppings.push({ id, kind, x: 0.15 + 0.7 * rand(s), t: 0, fall: BAL.topping.kinds[kind].fall });
+    s.events.push({ t: 'toppingSpawn', id });
+  }
 }
 
 export function step(s: State, dt: number) {
   if (s.phase !== 'fight') return;
   s.runT += dt;
   s.foeT += dt;
+  stepToppings(s, dt);
+  if (s.foePhase !== 'impact') checkWhiff(s);
   if (s.foeT < s.foeDur) return;
   const f = foeOf(s);
   switch (s.foePhase) {
     case 'enter':
-    case 'recover': {
-      const [a, b] = BAL.rest;
-      setPhase(s, 'rest', s.hv >= f.hv ? a * 0.5 : a + (b - a) * rand(s));
+    case 'recover':
+      setPhase(s, 'rest', s.hv >= f.hv ? BAL.rest[0] * 0.5 : between(s, BAL.rest));
       break;
-    }
-    case 'rest': {
-      const w = windupOf(s, f);
-      s.strikesLeft = f.double ? 1 : 0;
-      setPhase(s, 'windup', w);
-      s.events.push({ t: 'windup', idx: s.foeIdx, dur: w });
+    case 'rest':
+      s.queue = buildAttack(s, f);
+      s.follow = false;
+      s.events.push({ t: 'attack', pattern: s.pattern });
+      nextSegment(s);
       break;
-    }
+    case 'feint':
+      nextSegment(s);
+      break;
     case 'windup':
       s.impactAt = s.runT - (s.foeT - s.foeDur);
       s.events.push({ t: 'strike', idx: s.foeIdx });
@@ -276,18 +420,6 @@ export function step(s: State, dt: number) {
 /** 次に当たるまでの秒数（ふりかぶっている間だけ。Bot と画面の目安用） */
 export function timeToImpact(s: State): number | null {
   return s.phase === 'fight' && s.foePhase === 'windup' ? s.foeDur - s.foeT : null;
-}
-
-export function canBuy(s: State, kind: UpgradeKind): boolean {
-  return s.phase === 'over' && s.beans >= upgradeCost(kind, s.lv[kind]);
-}
-
-export function buy(s: State, kind: UpgradeKind): boolean {
-  if (!canBuy(s, kind)) return false;
-  s.beans -= upgradeCost(kind, s.lv[kind]);
-  s.lv[kind]++;
-  s.events.push({ t: 'buy', kind, lv: s.lv[kind] });
-  return true;
 }
 
 export function drain(s: State): GameEvent[] {
