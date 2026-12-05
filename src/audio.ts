@@ -7,6 +7,7 @@ export class Sfx {
   private cicada: { g: GainNode } | null = null;
   muted = false;
   private lastDig = 0;
+  private lastItem = 0;
 
   /** タップの中で呼ぶ（ブラウザは操作なしでは音を出させない） */
   unlock() {
@@ -36,6 +37,7 @@ export class Sfx {
   }
 
   private tone(freq: number, dur: number, type: OscillatorType, vol: number, when = 0, slideTo?: number) {
+    if (vol <= 0.0001) return;
     const c = this.ctx;
     if (!c) return;
     const t = c.currentTime + when;
@@ -70,21 +72,31 @@ export class Sfx {
     s.start(t, Math.random() * 0.5, dur + 0.05);
   }
 
-  /** ザクッ */
-  dig() {
+  /** ザクッ。vol は音量の倍率 */
+  dig(vol = 1) {
     const c = this.ctx;
     if (!c || c.currentTime - this.lastDig < 0.045) return;
     this.lastDig = c.currentTime;
-    this.burst(700 + Math.random() * 500, 1.2, 0.09, 0.5);
-    this.tone(110 + Math.random() * 30, 0.06, 'triangle', 0.25);
+    this.burst(700 + Math.random() * 500, 1.2, 0.09, 0.5 * vol);
+    this.tone(110 + Math.random() * 30, 0.06, 'triangle', 0.25 * vol);
   }
 
   /** チャリン（出土品）。レアほど音が増える */
-  item(rarity: number) {
+  item(rarity: number, vol = 1) {
+    const c = this.ctx;
+    if (!c) return;
+    // ふつうの出土品が続けて出たときは、音を重ねすぎない
+    if (rarity === 0 && vol < 1 && c.currentTime - this.lastItem < 0.12) return;
+    this.lastItem = c.currentTime;
     const base = [880, 988, 1175, 1319][rarity];
     const n = 2 + rarity * 2;
-    for (let i = 0; i < n; i++) this.tone(base * Math.pow(1.26, i % 4) * (i >= 4 ? 2 : 1), 0.18, 'square', 0.07, i * 0.07);
+    for (let i = 0; i < n; i++) this.tone(base * Math.pow(1.26, i % 4) * (i >= 4 ? 2 : 1), 0.18, 'square', 0.07 * vol, i * 0.07);
     if (rarity >= 2) for (let i = 0; i < 6; i++) this.tone(2600 + Math.random() * 1600, 0.12, 'sine', 0.05, 0.3 + i * 0.06);
+  }
+
+  /** キラッ（光る何かが出た） */
+  sparkle() {
+    for (let i = 0; i < 5; i++) this.tone(2000 + i * 400, 0.15, 'sine', 0.06, i * 0.05);
   }
 
   buy() {

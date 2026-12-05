@@ -13,6 +13,7 @@
 - src/game.ts : 画面・入力・演出 / src/render/ : コードで描く絵 / src/audio.ts : 合成音
 - src/data/ : 地層・出土品・セリフ（テキスト）
 - tools/bot.ts : 自動プレイBot / tests/fun.test.ts : 面白さの回帰テスト
+- tools/tune.ts, tune_core.ts, probe.ts, tune_boss.ts : バランスの探索（目標とテストの範囲は tune_core.ts）
 
 ## ルール
 - アセット（画像・音声ファイル）は使わず、すべてコードで描画・合成する（docs/03_tech_and_art.md）

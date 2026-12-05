@@ -1,15 +1,19 @@
 // 自動プレイBot。ゲーム本体と同じ logic.ts と balance.ts を動かして、体験のタイミングを測る
-import { type UpgradeKind, pochiDps, toolPower } from '../src/balance';
-import { buy, canBuy, challenge, costOf, drain, isUnlocked, newState, step, tap } from '../src/logic';
+import { type UpgradeKind, pochiDps, toolPower, BAL } from '../src/balance';
+import { buy, canBuy, challenge, collectShiny, costOf, digSpeed, drain, feverMult, isUnlocked, newState, press, step } from '../src/logic';
 
 export interface BotOptions {
-  /** 1秒あたりのタップ回数 */
-  tapRate: number;
+  /** 画面を押している時間の割合（0 = 完全放置、1 = ずっと長押し） */
+  press: number;
   /** 何秒まで遊ぶか */
   duration: number;
   seed?: number;
   /** 買えるかを確かめる間隔（人の反応の遅れ） */
   reaction?: number;
+  /** 光る何かに気づいて拾う確率 */
+  shinyCatch?: number;
+  /** 強化を買うか（false = 完全放置で何も買わない） */
+  buys?: boolean;
   dt?: number;
 }
 
@@ -22,8 +26,13 @@ export interface BotReport {
   clearT: number | null;
   endDepth: number;
   items: { t: number; rarity: number }[];
-  /** 時刻ごとの強化レベル（60秒ごと） */
+  /** 60秒ごとの強化レベル */
   levels: { t: number; tool: number; pochi: number; sato: number; depth: number }[];
+  /** 地層ごとの掘る速さ：入った直後と、岩盤に着いたとき（m/秒） */
+  speeds: { k: number; enter: number; boss: number; enterT: number; bossT: number }[];
+  shinies: number;
+  /** 1秒ごとの「掘った距離の合計」（出土品はこの距離ごとに出る） */
+  dug: number[];
 }
 
 const KINDS: UpgradeKind[] = ['tool', 'pochi', 'sato'];
@@ -32,40 +41,43 @@ export function runBot(o: BotOptions): BotReport {
   const dt = o.dt ?? 0.05;
   const reaction = o.reaction ?? 0.5;
   const s = newState(o.seed ?? 1);
-  const rep: BotReport = { buys: [], unlocks: {}, bosses: [], strata: [0], clearT: null, endDepth: 0, items: [], levels: [] };
+  const rep: BotReport = { buys: [], unlocks: {}, bosses: [], strata: [0], clearT: null, endDepth: 0, items: [], levels: [], speeds: [], shinies: 0, dug: [] };
   let nextSnap = 0;
-  let tapAcc = 0;
   let buyTimer = 0;
   let loseT = 0;
   let buysSinceLose = 0;
   let attempt = 0;
+  let shinyRoll = -1;
+  // Bot 自身の乱数（テストの結果が毎回同じになるように）
+  let bseed = (o.seed ?? 1) * 9301 + 49297;
+  const brand = () => ((bseed = (bseed * 233280 + 49297) % 2147483647) / 2147483647);
+  // 押している割合で平均した速さ。おにぎり（フィーバー）の分は除く
+  const speedAt = () => (digSpeed(s, false) * (1 - o.press) + digSpeed(s, true) * o.press) / feverMult(s);
+  rep.speeds.push({ k: 0, enter: speedAt(), boss: 0, enterT: 0, bossT: 0 });
 
   while (s.t < o.duration) {
-    tapAcc += o.tapRate * dt;
-    while (tapAcc >= 1) {
-      tap(s);
-      tapAcc -= 1;
-    }
+    // 10秒のうち press の割合だけ押している
+    const want = (s.t % 10) / 10 < o.press;
+    if (want !== s.pressing) press(s, want);
     step(s, dt);
+    while (rep.dug.length <= s.t) rep.dug.push(s.dug);
     if (s.t >= nextSnap) {
       rep.levels.push({ t: nextSnap, tool: s.toolLv, pochi: s.pochiLv, sato: s.satoLv, depth: s.depth });
       nextSnap += 60;
     }
 
     buyTimer -= dt;
-    if (buyTimer <= 0) {
+    if (buyTimer <= 0 && o.buys !== false) {
       buyTimer = reaction;
       // いちばん安く買えるものから買う（人は「買える」が光ったら押す）
-      for (;;) {
+      for (let n = 0; n < 50; n++) {
         const opts = KINDS.filter((k) => isUnlocked(s, k) && canBuy(s, k)).sort((a, b) => costOf(s, a) - costOf(s, b));
         if (opts.length === 0) break;
         buy(s, opts[0]);
       }
     }
 
-    if (s.phase === 'side' && (buysSinceLose >= 3 || s.t - loseT >= 40)) {
-      challenge(s);
-    }
+    if (s.phase === 'side' && (buysSinceLose >= 3 || s.t - loseT >= 40)) challenge(s);
 
     for (const e of drain(s)) {
       switch (e.t) {
@@ -75,6 +87,15 @@ export function runBot(o: BotOptions): BotReport {
           break;
         case 'unlock':
           rep.unlocks[e.kind] = s.t;
+          break;
+        case 'bossIntro':
+          if (s.bossTries === 0) {
+            const sp = rep.speeds.find((x) => x.k === e.k);
+            if (sp) {
+              sp.boss = speedAt();
+              sp.bossT = s.t;
+            }
+          }
           break;
         case 'bossStart':
           attempt++;
@@ -90,6 +111,7 @@ export function runBot(o: BotOptions): BotReport {
           break;
         case 'stratum':
           rep.strata[e.k] = s.t;
+          rep.speeds.push({ k: e.k, enter: speedAt(), boss: 0, enterT: s.t, bossT: 0 });
           break;
         case 'clearM0':
           rep.clearT = s.t;
@@ -97,7 +119,16 @@ export function runBot(o: BotOptions): BotReport {
         case 'item':
           rep.items.push({ t: s.t, rarity: e.rarity });
           break;
+        case 'shiny':
+          // 気づくまで1〜3秒。気づかないこともある
+          shinyRoll = brand() < (o.shinyCatch ?? 0.7) ? s.t + 1 + brand() * 2 : -1;
+          break;
       }
+    }
+    if (shinyRoll > 0 && s.t >= shinyRoll && s.shinyLife > 0) {
+      collectShiny(s);
+      rep.shinies++;
+      shinyRoll = -1;
     }
   }
   rep.endDepth = s.depth;
@@ -111,6 +142,11 @@ export function meanBuyInterval(rep: BotReport, a: number, b: number): number {
   return (ts[ts.length - 1] - ts[0]) / (ts.length - 1);
 }
 
+/** 区間 [a, b) の出土品の数（1分あたり） */
+export function itemsPerMin(rep: BotReport, a: number, b: number): number {
+  return (rep.items.filter((x) => x.t >= a && x.t < b).length / (b - a)) * 60;
+}
+
 /** 地層 k の岩盤ボスに、最初の挑戦で勝ったか */
 export function firstTryWin(rep: BotReport, k: number): boolean | null {
   const first = rep.bosses.find((b) => b.k === k);
@@ -118,12 +154,25 @@ export function firstTryWin(rep: BotReport, k: number): boolean | null {
 }
 
 /** 時刻 t（60秒刻み）での、全体の力に占めるポチの割合 */
-export function pochiShare(rep: BotReport, t: number, tapRate: number): number {
+export function pochiShare(rep: BotReport, t: number, pressFrac: number): number {
   const snap = rep.levels.find((x) => x.t === t);
   if (!snap) return 0;
   const p = pochiDps(snap.pochi);
-  return p / (p + toolPower(snap.tool) * tapRate);
+  const rate = BAL.dig.autoSwing * (1 - pressFrac) + BAL.dig.boostSwing * pressFrac;
+  return p / (p + toolPower(snap.tool) * rate);
 }
 
-/** プレイヤー層（タップの速さのばらつき）。1秒に2.5〜7回 */
-export const PLAYER_TAP_RATES = [2.5, 3, 3.5, 4, 4.5, 5, 5.5, 6, 6.5, 7];
+/** プレイヤー層（押している時間の割合のばらつき）。ほぼ放置〜ずっと押す */
+export const PLAYER_PRESS = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1];
+/** ふつうのプレイヤー */
+export const NORMAL_PRESS = 0.5;
+
+/** 地層 k で、岩盤の前の1分に掘れた距離 ÷ 入ってすぐの1分に掘れた距離（出土品の数はこれに比例する） */
+export function dugGrowth(r: BotReport, k: number): number {
+  const sp = r.speeds.find((x) => x.k === k);
+  if (!sp || !sp.bossT) return 0;
+  const at = (t: number) => r.dug[Math.min(r.dug.length - 1, Math.max(0, Math.floor(t)))] ?? 0;
+  const early = at(sp.enterT + 60) - at(sp.enterT);
+  const late = at(sp.bossT) - at(sp.bossT - 60);
+  return early > 0 ? late / early : 0;
+}

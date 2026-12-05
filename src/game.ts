@@ -4,7 +4,25 @@ import { Sfx } from './audio';
 import { GIFTS, POCHI_NAMES, RARITY_COLORS, RARITY_NAMES, STRATA, TOOL_NAMES } from './data/strata';
 import { NEWS, NEWS_POCHI, POCHI_TIER_LINES, SATO, TIER_LINES, TOSHIKO } from './data/lines';
 import { clock, meters, num, smallMeters, yen } from './format';
-import { GameEvent, State, buy, canBuy, challenge, costOf, isUnlocked, levelOf, metersPerSecPochi, metersPerTap, newState, step, tap } from './logic';
+import {
+  AwayResult,
+  GameEvent,
+  State,
+  buy,
+  canBuy,
+  challenge,
+  collectShiny,
+  costOf,
+  digSpeed,
+  isUnlocked,
+  levelOf,
+  metersPerSecPochi,
+  metersPerSwing,
+  newState,
+  press,
+  simulateAway,
+  step,
+} from './logic';
 import { C, drawBoss, drawGift, drawHorita, drawPochi, drawSato, drawTool, drawToshiko } from './render/chars';
 import { INK, Pen, paperPattern } from './render/pen';
 import { clearSave, load, loadPref, save, savePref } from './save';
@@ -89,7 +107,11 @@ export class Game {
   private affordSince = -1;
   private hintSaidT = -999;
   private freeHintSaid = false;
-  private tapped = false;
+  private pressed = false; // 一度でも長押ししたか
+  private pointerDown = false;
+  private shinyPos = { x: 0, y: 0 };
+  private away: AwayResult | null = null;
+  private hiddenAt = 0;
   private endCard = false;
   private menu = false;
   private confirmReset = 0;
@@ -108,8 +130,21 @@ export class Game {
     this.resize();
     window.addEventListener('resize', () => this.resize());
     cv.addEventListener('pointerdown', (e) => this.onPointer(e));
+    const up = () => this.release();
+    window.addEventListener('pointerup', up);
+    window.addEventListener('pointercancel', up);
+    cv.addEventListener('pointerleave', up);
     document.addEventListener('visibilitychange', () => {
-      if (document.hidden && this.screen === 'play') save(this.s);
+      if (this.screen !== 'play') return;
+      if (document.hidden) {
+        this.release();
+        this.hiddenAt = Date.now();
+        this.saveNow();
+      } else if (this.hiddenAt) {
+        // スマホでアプリを切り替えて戻ってきたときも、留守のあいだの分を進める
+        this.comeBack((Date.now() - this.hiddenAt) / 1000);
+        this.hiddenAt = 0;
+      }
     });
     this.nextNews();
     let last = performance.now();
@@ -165,25 +200,44 @@ export class Game {
     }
     if (this.screen !== 'play' || this.menu || this.endCard) return;
     const L = this.L;
-    if (y >= L.sceneY && y <= L.sceneB) this.doTap(x, y);
+    if (y >= L.sceneY && y <= L.sceneB) {
+      // 押している間は「ふんばり」（速く掘る）
+      this.pointerDown = true;
+      this.pressed = true;
+      press(this.s, true);
+      this.lastTap = this.time;
+      this.idleSaid = false;
+      for (let i = 0; i < 3; i++) this.particles.push({ x, y, vx: rnd(-40, 40), vy: rnd(-60, -10), life: 0.4, max: 0.4, col: 'rgba(255,255,255,0.7)', r: rnd(1.5, 3) });
+    }
   }
 
-  private doTap(x: number, y: number) {
-    tap(this.s);
-    this.lastTap = this.time;
-    this.idleSaid = false;
-    this.swing = 1;
-    this.squash = 1;
-    if (!this.tapped) this.tapped = true;
-    // タップした場所にも土ぼこり
-    for (let i = 0; i < 3; i++) this.particles.push({ x, y, vx: rnd(-40, 40), vy: rnd(-60, -10), life: 0.4, max: 0.4, col: 'rgba(255,255,255,0.7)', r: rnd(1.5, 3) });
+  private release() {
+    if (!this.pointerDown) return;
+    this.pointerDown = false;
+    press(this.s, false);
+  }
+
+  private saveNow() {
+    this.s.savedAt = Date.now();
+    save(this.s);
+  }
+
+  /** 留守のあいだの分を進めて、カードで見せる */
+  private comeBack(secs: number) {
+    const r = simulateAway(this.s, secs);
+    if (!r) return;
+    this.away = r;
+    this.say('toshiko', pick(TOSHIKO.away), true);
+    this.saveNow();
   }
 
   private startPlay() {
     this.screen = 'play';
     this.sfx.unlock();
     if (this.hasSave) {
-      this.say('toshiko', TOSHIKO.welcomeBack);
+      const secs = this.s.savedAt ? (Date.now() - this.s.savedAt) / 1000 : 0;
+      this.comeBack(secs);
+      if (!this.away) this.say('toshiko', TOSHIKO.welcomeBack);
     } else {
       this.say('toshiko', TOSHIKO.start);
       this.heroSay = { text: TOSHIKO.startHero, life: 5.5 };
@@ -220,7 +274,7 @@ export class Game {
     this.saveT += dt;
     if (this.saveT > 5) {
       this.saveT = 0;
-      save(this.s);
+      this.saveNow();
     }
   }
 
@@ -338,25 +392,70 @@ export class Game {
     const L = this.L;
     const s = this.s;
     switch (e.t) {
+      case 'swing': {
+        this.swing = 1;
+        this.squash = 1;
+        if (s.phase !== 'boss') this.sfx.dig(e.boost ? 1 : 0.55);
+        // 1振りで進む深さが大きいほど、土ぼこりも派手に（強くなったのが目に見えるように）
+        const power = Math.min(14, 3 + Math.log2(1 + metersPerSwing(s) * 40) * 2);
+        const px = L.heroX + 30;
+        for (let i = 0; i < power; i++) {
+          const col = pick([STRATA[s.stratum].color, STRATA[s.stratum].dark, '#c9a27a']);
+          this.particles.push({ x: px + rnd(-8, 8), y: L.heroY - 2, vx: rnd(-90, 120) * (1 + power / 14), vy: rnd(-220, -90) * (1 + power / 20), life: rnd(0.4, 0.7), max: 0.7, col, r: rnd(2, 4.5) });
+        }
+        break;
+      }
       case 'dig':
-        if (e.tap) {
-          this.sfx.dig();
-          const px = L.heroX + 30;
-          for (let i = 0; i < 5; i++) {
-            const col = pick([STRATA[s.stratum].color, STRATA[s.stratum].dark, '#c9a27a']);
-            this.particles.push({ x: px + rnd(-8, 8), y: L.heroY - 2, vx: rnd(-90, 120), vy: rnd(-220, -90), life: rnd(0.4, 0.7), max: 0.7, col, r: rnd(2, 4.5) });
-          }
-          this.tapMoney += e.money;
-        } else this.pochiMoney += e.money;
+        if (e.src === 'hero') this.tapMoney += e.money;
+        else this.pochiMoney += e.money;
+        if (e.src === 'hero' && s.phase === 'side' && !this.sideSaid) {
+          this.sideSaid = true;
+          this.say('toshiko', TOSHIKO.sideFirst);
+        }
         break;
       case 'item': {
-        this.cards.push(e);
-        this.sfx.item(e.rarity);
-        const lines = e.rarity === 3 ? SATO.legend : e.rarity === 2 ? SATO.rare : SATO.normal;
-        this.say('sato', pick(lines).replace('{item}', e.name), e.rarity >= 2);
+        // はじめて見る物と、レア以上はカードで。ふつうの物は小さく出してテンポよく（ザクザク感）
+        const big = e.first || e.rarity >= 2;
+        if (big && this.cards.length < 3) {
+          this.cards.push(e);
+          const lines = e.rarity === 3 ? SATO.legend : e.rarity === 2 ? SATO.rare : SATO.normal;
+          this.say('sato', pick(lines).replace('{item}', e.name), e.rarity >= 2);
+        } else {
+          this.popups.push({ x: L.heroX + rnd(-40, 60), y: L.heroY - 96 + rnd(-14, 14), text: `${e.name} +${yen(e.value)}`, life: 1.3, max: 1.3, col: RARITY_COLORS[e.rarity] === '#a89a86' ? '#7a5a3a' : RARITY_COLORS[e.rarity], size: 14 });
+        }
+        this.sfx.item(e.rarity, big ? 1 : 0.5);
+        for (let i = 0; i < 6 + e.rarity * 6; i++)
+          this.particles.push({ x: L.heroX + 30, y: L.heroY, vx: rnd(-160, 160), vy: rnd(-300, -120), life: 0.7, max: 0.7, col: pick([AMBER, '#fff3b0', RARITY_COLORS[e.rarity]]), r: rnd(1.5, 3) });
         if (e.rarity >= 2) this.shake = 0.5;
         break;
       }
+      case 'shiny': {
+        // 壁のどこかが光る（左右の壁）
+        const left = Math.random() < 0.5;
+        this.shinyPos = { x: left ? rnd(28, 92) : rnd(306, 366), y: rnd(L.sceneY + 110, L.heroY - 10) };
+        this.sfx.sparkle();
+        if (!this.talk) this.say('toshiko', pick(TOSHIKO.shinyAppear));
+        break;
+      }
+      case 'shinyGone':
+        this.say('toshiko', TOSHIKO.shinyMissed);
+        break;
+      case 'shinyGot':
+        this.sfx.item(2);
+        this.shake = 0.6;
+        for (let i = 0; i < 30; i++)
+          this.particles.push({ x: this.shinyPos.x, y: this.shinyPos.y, vx: rnd(-200, 200), vy: rnd(-300, 50), life: 0.9, max: 0.9, col: pick([AMBER, '#fff3b0', '#ffffff']), r: rnd(2, 4) });
+        if (e.kind === 'money') {
+          this.banners.unshift({ title: 'へそくりだ！', sub: `+${yen(e.value)}`, col: '#d9a23a' });
+          this.say('toshiko', TOSHIKO.shinyMoney, true);
+        } else if (e.kind === 'fever') {
+          this.banners.unshift({ title: 'トシ子さんの おにぎり！', sub: `${e.value}秒間 掘る速さ ×${BAL.shiny.feverMult}`, col: '#e07a5f' });
+          this.say('toshiko', TOSHIKO.shinyFever, true);
+        } else {
+          this.banners.unshift({ title: '宝の地図だ！', sub: `次の${e.value}個は「めずらしい」以上`, col: '#4f86c6' });
+          this.say('toshiko', TOSHIKO.shinyMap, true);
+        }
+        break;
       case 'buy':
         this.sfx.buy();
         this.rowFlash[e.kind] = 0.4;
@@ -367,10 +466,10 @@ export class Game {
       case 'tier':
         this.sfx.tier();
         if (e.kind === 'tool') {
-          this.banners.push({ title: `道具が「${toolName(e.tier)}」になった！`, sub: '掘る力 2倍', col: AMBER });
+          this.banners.push({ title: `道具が「${toolName(e.tier)}」になった！`, sub: `掘る力 ×${fmtMult(BAL.tool.tierMult)}`, col: AMBER });
           this.say('toshiko', TIER_LINES[Math.min(e.tier, 7)] ?? '', true);
         } else if (e.kind === 'pochi') {
-          this.banners.push({ title: `${pochiName(e.tier)}！`, sub: 'ポチの力 2倍', col: AMBER });
+          this.banners.push({ title: `${pochiName(e.tier)}！`, sub: `ポチの力 ×${fmtMult(BAL.pochi.tierMult)}`, col: AMBER });
           this.say('toshiko', POCHI_TIER_LINES[Math.min(e.tier, 5)] ?? '', true);
         }
         break;
@@ -389,7 +488,7 @@ export class Game {
         break;
       }
       case 'bossHit':
-        if (e.tap) {
+        if (e.src === 'hero') {
           this.sfx.bossHit();
           this.bossHitFx = 1;
           for (let i = 0; i < 4; i++)
@@ -408,7 +507,11 @@ export class Game {
       }
       case 'bossLose':
         this.sfx.lose();
-        this.banners.unshift({ title: '時間切れ……', sub: '横穴を掘って 強くなってから もう一回', col: '#8a7a6a' });
+        this.banners.unshift({
+          title: '時間切れ……',
+          sub: `ヒビは残った（あと ${Math.max(1, Math.ceil((this.s.bossHp / this.s.bossMax) * 100))}%）。横穴で稼いで もう一回`,
+          col: '#8a7a6a',
+        });
         this.say('toshiko', pick(TOSHIKO.bossLose), true);
         this.sideSaid = false;
         break;
@@ -423,10 +526,6 @@ export class Game {
         this.say('toshiko', TOSHIKO.clear);
         setTimeout(() => (this.endCard = true), 3500);
         break;
-    }
-    if (e.t === 'dig' && s.phase === 'side' && e.tap && !this.sideSaid) {
-      this.sideSaid = true;
-      this.say('toshiko', TOSHIKO.sideFirst);
     }
   }
 
@@ -456,6 +555,7 @@ export class Game {
       this.drawHud();
       this.drawPanel();
       if (this.endCard) this.drawEndCard();
+      if (this.away) this.drawAwayCard();
       if (this.menu) this.drawMenu();
     }
     if (this.paper) {
@@ -667,10 +767,31 @@ export class Game {
     // 底
     p.poly([shL, L.heroY, (shL + shR) / 2, L.heroY + 6, shR, L.heroY], { lw: 2.5, amp: 1.2 }, false);
 
+    // 地中に埋まっている「何か」（掘り進むと近づいてくる。中身はわからない＝期待）
+    if (s.phase === 'dig') {
+      for (const thr of s.nextItems) {
+        const y = yOf(s.depth + (thr - s.dug)) + 10;
+        if (y > L.sceneB + 20 || y < L.heroY + 4) continue;
+        const x = 150 + hash(Math.floor(thr * 97)) * 90;
+        const glow = s.mapItems > 0;
+        const tw = 0.5 + 0.5 * Math.sin(this.time * 4 + thr * 13);
+        if (glow) p.circle(x, y, 18, { fill: 'rgba(120,180,255,0.35)', stroke: 'none' });
+        p.ellipse(x, y, 13, 9, { fill: '#6b4a32', lw: 2 }, hash(Math.floor(thr * 31)) - 0.5);
+        this.text('？', x, y + 1, 12, '#f8ecd4', 'center');
+        const sx = x + 10;
+        const sy = y - 8;
+        this.ctx.globalAlpha = tw;
+        p.line(sx - 4, sy, sx + 4, sy, { stroke: '#fff3b0', lw: 2, amp: 0.3 });
+        p.line(sx, sy - 4, sx, sy + 4, { stroke: '#fff3b0', lw: 2, amp: 0.3 });
+        this.ctx.globalAlpha = 1;
+      }
+    }
+
     // ボス
     const boss = s.phase === 'boss' || s.phase === 'bossIntro' || s.phase === 'side';
     if (boss && STRATA[s.stratum].boss) {
-      const hp = s.phase === 'boss' ? s.bossHp / s.bossMax : 1;
+      // 負けたあとも、削った分のヒビは見えたまま（再挑戦で残りから始まる）
+      const hp = s.bossTries > 0 && s.bossMax > 0 && s.bossHp > 0 ? s.bossHp / s.bossMax : 1;
       drawBoss(p, s.stratum, 199, L.heroY, { hp, hit: this.bossHitFx, t: this.time });
     }
 
@@ -698,6 +819,28 @@ export class Game {
       this.text(q.text, q.x, q.y, q.size, q.col, 'center', '#fffaf0');
     }
     c.globalAlpha = 1;
+
+    // 光る何か（押すと中身が出る）
+    if (s.shinyLife > 0) {
+      const { x, y } = this.shinyPos;
+      const blink = s.shinyLife < 2 ? (Math.sin(this.time * 20) > 0 ? 1 : 0.3) : 1;
+      const pulse = 1 + 0.15 * Math.sin(this.time * 8);
+      c.globalAlpha = blink;
+      p.circle(x, y, 26 * pulse, { fill: 'rgba(255,236,150,0.45)', stroke: 'none' });
+      for (let i = 0; i < 8; i++) {
+        const a = (i / 8) * Math.PI * 2 + this.time * 2;
+        const r1 = i % 2 ? 14 : 20;
+        p.line(x + Math.cos(a) * 8, y + Math.sin(a) * 8, x + Math.cos(a) * r1 * pulse, y + Math.sin(a) * r1 * pulse, { stroke: '#f2c94c', lw: 3, amp: 0.5 });
+      }
+      p.circle(x, y, 9, { fill: '#fff3b0', stroke: '#e8a93a', lw: 2 });
+      this.text('！', x, y + 1, 13, '#b07a2a', 'center');
+      c.globalAlpha = 1;
+      this.btns.push({ x: x - 34, y: y - 34, w: 68, h: 68, fn: () => collectShiny(s) });
+    }
+    if (s.feverT > 0) {
+      c.fillStyle = `rgba(255,170,80,${0.1 + 0.05 * Math.sin(this.time * 10)})`;
+      c.fillRect(0, L.sceneY, W, L.sceneH);
+    }
 
     if (this.heroSay) this.drawBubble(L.heroX - 70, L.heroY - 140, 200, this.heroSay.text, 14, L.heroX - 6, L.heroY - 84);
     c.restore();
@@ -765,11 +908,15 @@ export class Game {
       const y = L.sceneB - 60;
       this.text(`横穴 ${smallMeters(s.side)}　（土代はかせげる）`, W / 2, y - 12, 13, '#fff8e8', 'center', 'rgba(40,24,14,0.6)');
       this.button(W / 2 - 110, y + 2, 220, 48, `${STRATA[s.stratum].boss!.name}に もう一回いどむ`, () => challenge(s), '#f08a6a', 15);
-    } else if (!this.tapped && s.taps === 0) {
+    } else if (!this.pressed) {
       const a = 0.6 + 0.4 * Math.sin(this.time * 5);
       this.ctx.globalAlpha = a;
-      this.text('画面をタップして 掘る', W / 2, L.heroY + 46, 20, '#fff8e8', 'center', 'rgba(40,24,14,0.7)');
+      this.text('堀田さんは 勝手に掘ります', W / 2, L.heroY + 40, 15, '#fff8e8', 'center', 'rgba(40,24,14,0.7)');
+      this.text('長押しで ふんばる（速く掘る）', W / 2, L.heroY + 66, 19, '#fff8e8', 'center', 'rgba(40,24,14,0.7)');
       this.ctx.globalAlpha = 1;
+    }
+    if (s.feverT > 0 && !this.card) {
+      this.text(`おにぎりパワー ×${BAL.shiny.feverMult}　のこり${Math.ceil(s.feverT)}秒`, W / 2, L.sceneB - 16, 15, '#fff8e8', 'center', '#c0563a');
     }
 
     // 出土品カード
@@ -897,7 +1044,10 @@ export class Game {
 
     // お金と深さ
     this.text(yen(s.money), 14, 46, 28, INK);
-    this.text(`+${yen(s.income)}/秒`, 14, 72, 12, '#8a6a4a');
+    // 掘る速さ（強くなったのが数字でもわかるように）
+    const boosting = this.pointerDown;
+    this.text(`毎秒 ${smallMeters(digSpeed(s, boosting))} 掘ってる${boosting ? '！' : ''}`, 14, 70, 13, boosting ? '#c0563a' : '#7a4a2a');
+    this.text(`+${yen(s.income)}/秒`, 14, 87, 11, '#8a6a4a');
     this.text('深さ', 230, 42, 12, '#8a6a4a', 'right');
     this.text(meters(s.depth), 376, 44, 24, INK, 'right');
     // 地層の進み（ゴール勾配：次の区切りまでを常に見せる）
@@ -956,7 +1106,7 @@ export class Game {
       const t = toolTier(lv);
       drawTool(p, t, ix - 14, iy + 6, t >= 5 ? 0.45 : 0.6);
       title = `道具：${toolName(t)}`;
-      sub = `1タップで ${smallMeters(metersPerTap(s))}`;
+      sub = `1振りで ${smallMeters(metersPerSwing(s))}`;
     } else if (kind === 'pochi') {
       const c = this.ctx;
       c.save();
@@ -1019,7 +1169,7 @@ export class Game {
       ['プレイ時間', clock(s.t)],
       ['深さ', meters(s.depth)],
       ['出土品', `${found} / ${total} 種類`],
-      ['タップ', `${num(s.taps)} 回`],
+      ['振った回数', `${num(s.swings)} 回`],
       ['道具', toolName(toolTier(s.toolLv))],
     ];
     rows.forEach(([k, v], i) => {
@@ -1028,6 +1178,33 @@ export class Game {
     });
     this.text('縄文の層から先は 準備中。でも まだ掘れます。', W / 2, y + 272, 13, '#6a5444', 'center');
     this.button(W / 2 - 90, y + 292, 180, 50, 'まだ掘る', () => (this.endCard = false), AMBER, 18);
+  }
+
+  /** 留守のあいだに進んだ分（戻ってきたくなる理由） */
+  private drawAwayCard() {
+    const a = this.away!;
+    const p = this.pen;
+    const c = this.ctx;
+    c.fillStyle = 'rgba(40,24,14,0.55)';
+    c.fillRect(0, 0, W, this.H);
+    this.btns.push({ x: 0, y: 0, w: W, h: this.H, fn: () => {} });
+    const y = this.H * 0.2;
+    p.rect(24, y, W - 48, 300, { fill: PAPER, lw: 3 }, 16);
+    const h = Math.floor(a.secs / 3600);
+    const m = Math.floor((a.secs % 3600) / 60);
+    this.text('留守のあいだに', W / 2, y + 36, 24, INK, 'center');
+    this.text(`${h > 0 ? h + '時間' : ''}${m}分、堀田さんは 掘り続けていた`, W / 2, y + 66, 13, '#6a5444', 'center');
+    const rows = [
+      ['掘った深さ', '+' + smallMeters(a.meters)],
+      ['かせいだお金', '+' + yen(a.money)],
+      ['出土品', `${a.items} 個${a.rare ? `（レア以上 ${a.rare}）` : ''}`],
+    ];
+    rows.forEach(([k, v], i) => {
+      this.text(k, 56, y + 108 + i * 34, 15, '#6a5444');
+      this.text(v, W - 56, y + 108 + i * 34, 17, INK, 'right');
+    });
+    if (this.s.phase === 'side') this.text('岩盤の前で、横に掘って待ってる', W / 2, y + 206, 13, '#a05a3a', 'center');
+    this.button(W / 2 - 90, y + 226, 180, 52, 'よしよし', () => (this.away = null), AMBER, 18);
   }
 
   private drawMenu() {
@@ -1044,6 +1221,10 @@ export class Game {
     this.button(70, y + 116, W - 140, 46, confirming ? 'もう一回押すと 消えます' : 'はじめから', () => this.reset(), confirming ? '#f08a6a' : '#e6dccb', 16);
     this.button(70, y + 180, W - 140, 46, 'とじる', () => (this.menu = false), AMBER, 16);
   }
+}
+
+function fmtMult(m: number): string {
+  return Number.isInteger(m) ? String(m) : m.toFixed(1);
 }
 
 function toolName(tier: number): string {

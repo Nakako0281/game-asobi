@@ -8,27 +8,33 @@ export const BAL = {
   start: { depth: 5, money: 0 },
 
   // 地層（ステージ）の硬さ H と土代 M のカーブを決めるつまみ。
-  //   地層の中では、上端→下端で H が F 倍、M が G 倍に指数的に増える
-  //   次の地層に入ると H が J 倍、M が K 倍に段差で増える（ノコギリ型の難易度）
-  //   M の伸びを H より小さくして、じわじわ強化したくさせる
-  curve: { h0: 11.4, m0: 100, F: [760, 2, 2.2], G: [16, 1.34, 1.39], J: 1.13, K: 3.2, gInf: 1.004, qInf: 1.002 },
+  //   地層の中では、上端→下端で H が F 倍、M が G 倍になる
+  //   強化（10Lvごとの大きな倍率）が F を十分に上回るようにして、岩盤の前では入ったときの8倍以上の速さで掘れるようにする（tests/fun.test.ts）
+  //   次の地層に入ると H が J 倍、M が K 倍に一気に上がる（ノコギリ型：境目でまた硬くなる）
+  //   M0 の反省：F を大きくして力の伸びに硬さを合わせると、何度強化しても「1振り数cm」のままで、強くなった実感がなかった
+  //   値は tools/tune.ts の探索結果を丸めたもの（2026-12-05 M1）
+  curve: { h0: 430, m0: 100, F: [1.725, 1.2, 1.27], G: [1.36, 1.108, 1.145], J: [8, 3, 3], K: [48.7, 5.65, 5.65], gInf: 1.004, qInf: 1.002 },
 
   // 地層の深さ。bottom に着くと岩盤ボス。bossMeters は「下端の硬さで何m ぶん」の耐久か
   // 硬さのカーブは地層の長さで割ってあるので、深さの数字は見た目だけを決める（1タップで数cm 進むくらい）
   // h0, h1, m0, m1 は curve から buildStrata() で計算する
   strata: [
-    { top: 0, bottom: 30, h0: 0, h1: 0, m0: 0, m1: 0, bossMeters: 1.37 },
-    { top: 30, bottom: 100, h0: 0, h1: 0, m0: 0, m1: 0, bossMeters: 4.6 },
-    { top: 100, bottom: 250, h0: 0, h1: 0, m0: 0, m1: 0, bossMeters: 9.4 },
+    { top: 0, bottom: 30, h0: 0, h1: 0, m0: 0, m1: 0, bossMeters: 5.4 },
+    { top: 30, bottom: 100, h0: 0, h1: 0, m0: 0, m1: 0, bossMeters: 7.0 },
+    { top: 100, bottom: 250, h0: 0, h1: 0, m0: 0, m1: 0, bossMeters: 18.4 },
     { top: 250, bottom: Infinity, h0: 0, h1: 0, m0: 0, m1: 0, bossMeters: 0 },
   ] as Stratum[],
 
-  // 道具（タップの力）。cost = cost0 × costR^(Lv-1)、最初の1回はタダ（進捗付与効果）
-  // 力 = power0 × Lv × 2^(Lv÷10 の切り捨て)。10Lv ごとに道具が変わって力が2倍（マイルストーン倍率）
-  tool: { cost0: 220, costR: 1.22, power0: 1, tierEvery: 10 },
+  // 掘り方。堀田さんは放っておいても掘る（autoSwing 回/秒）。画面を押している間は「ふんばり」で boostSwing 回/秒
+  // M0 の反省：タップでしか進まないと指が疲れて、1分で飽きた（努力のコストは報酬の価値を下げる）
+  dig: { autoSwing: 2, boostSwing: 4.5, tapGrace: 0.35 },
+
+  // 道具（1振りの力）。cost = cost0 × costR^(Lv-1)、最初の1回はタダ（進捗付与効果）
+  // 力 = power0 × Lv × tierMult^(Lv÷10 の切り捨て)。10Lv ごとに道具が変わって力が tierMult 倍（マイルストーン倍率）
+  tool: { cost0: 9, costR: 1.54, power0: 1, tierEvery: 10, tierMult: 2.97 },
 
   // ポチ（放置で掘る）。2本目の強化軸。1〜3分で解放（docs/01 §3）
-  pochi: { unlockDepth: 24, cost0: 4400, costR: 1.1, dps0: 6.75, tierEvery: 10 },
+  pochi: { unlockDepth: 10.3, cost0: 530, costR: 1.244, dps0: 4.5, tierEvery: 10, tierMult: 2.97 },
 
   // 佐藤さんへの手みやげ（売値の倍率）。3本目の強化軸
   sato: { unlockStratum: 1, cost0: 40000, costR: 3.2, bonus: 0.3 },
@@ -36,19 +42,40 @@ export const BAL = {
   // 岩盤ボス。初挑戦の勝率は 70〜85% を狙う（85%ルール / Juul 2009）
   boss: { time: 30, introTime: 1.8, retryIntro: 0.8, rewardSecs: 40 },
 
-  // 出土品（ランダム報酬）。出る間隔も中身もばらつかせる（報酬予測誤差・変動スケジュール）
-  // 価値は「今の稼ぎの何秒ぶんか」で決める。どの深さでもうれしさが変わらないようにするため
+  // 出土品（ランダム報酬）。「掘った距離」で出る → 速く掘れるほどザクザク出る
+  // M0 の反省：時間で出していたので、強くなっても出る数が増えなかった
+  // spacing: 次の出土品までの距離（地層の長さに対する割合。最後の地層は 200m として計算）
+  // value: 価値 = その深さの土代 × 平均間隔 × 倍率（中身はばらつかせる：報酬予測誤差）
+  //   平均すると、出土品の稼ぎは土代と同じくらい。運で進み方が大きく変わらないように、伝説でも土代12回ぶんまで
+  //   M1：最初の出土品は 8cm（すぐ1個目が出る）。間隔は地層の長さの 0.4〜1%（地層1なら 12〜30cm）
   items: {
-    intervalMin: 5,
-    intervalMax: 11,
-    jitter: 0.2,
+    first: 0.08,
+    spacing: [0.004, 0.01],
+    jitter: 0.25,
     rarities: [
-      { weight: 70, secs: 3 }, // ふつう
-      { weight: 22, secs: 10 }, // めずらしい
-      { weight: 7, secs: 30 }, // レア
-      { weight: 1, secs: 120 }, // 伝説
+      { weight: 70, value: 0.6 }, // ふつう
+      { weight: 22, value: 1.5 }, // めずらしい
+      { weight: 7, value: 4 }, // レア
+      { weight: 1, value: 12 }, // 伝説
     ],
   },
+
+  // 光る何か：ときどき壁に出る。押すと中身が出る（何が出るかわからない＝不確実性）
+  // 見るだけで取れるので、指は疲れない。出る間隔もばらつかせる（変動間隔スケジュール）
+  shiny: {
+    intervalMin: 25,
+    intervalMax: 55,
+    life: 7,
+    feverTime: 12,
+    feverMult: 3,
+    moneySecs: 40,
+    mapItems: 3,
+    // 中身の出やすさ：へそくり（お金） / おにぎり（フィーバー） / 宝の地図（次の出土品がめずらしい以上）
+    weights: [45, 35, 20],
+  },
+
+  // 留守のあいだも掘っている（最大8時間ぶん）。戻ってきたくなる理由
+  away: { maxSecs: 8 * 3600, minSecs: 60 },
 
   // 稼ぎの速さの移動平均（秒）
   incomeTau: 8,
@@ -112,7 +139,7 @@ export function moneyBetween(d: number, k: number, delta: number): number {
  * 地層の数値を、少ないつまみから組み立てる。
  * F: 1つの地層の中で硬さが何倍になるか / G: 土代が何倍になるか / J: 次の地層に入ったときの硬さの段差
  */
-export function buildStrata(p = BAL.curve) {
+export function buildStrata(p: { h0: number; m0: number; F: number[]; G: number[]; J: number[]; K: number[] } = BAL.curve) {
   let h = p.h0;
   let m = p.m0;
   for (let k = 0; k < BAL.strata.length; k++) {
@@ -122,8 +149,8 @@ export function buildStrata(p = BAL.curve) {
     if (isFinite(st.bottom)) {
       st.h1 = h * p.F[k];
       st.m1 = m * p.G[k];
-      h = st.h1 * p.J;
-      m = st.m1 * p.K;
+      h = st.h1 * p.J[k];
+      m = st.m1 * p.K[k];
     }
   }
 }
@@ -140,12 +167,12 @@ export function pochiTier(lv: number): number {
 
 /** タップ1回の力 */
 export function toolPower(lv: number): number {
-  return BAL.tool.power0 * lv * Math.pow(2, toolTier(lv));
+  return BAL.tool.power0 * lv * Math.pow(BAL.tool.tierMult, toolTier(lv));
 }
 
 /** ポチの毎秒の力 */
 export function pochiDps(lv: number): number {
-  return BAL.pochi.dps0 * lv * Math.pow(2, pochiTier(lv));
+  return BAL.pochi.dps0 * lv * Math.pow(BAL.pochi.tierMult, pochiTier(lv));
 }
 
 /** 売値の倍率 */
@@ -169,4 +196,11 @@ export function upgradeCost(kind: UpgradeKind, lv: number): number {
 export function bossHp(k: number): number {
   const s = BAL.strata[k];
   return hardness(s.bottom, k) * s.bossMeters;
+}
+
+/** 地層 k の出土品の平均間隔（m） */
+export function itemSpacingMean(k: number): number {
+  const st = BAL.strata[k];
+  const span = isFinite(st.bottom) ? st.bottom - st.top : 200;
+  return (span * (BAL.items.spacing[0] + BAL.items.spacing[1])) / 2;
 }
