@@ -1,16 +1,17 @@
 # game-asobi
 
-AIだけで作る、シュールな世界観のインクリメンタルゲーム（開発中）。
+AIだけで作る、シュールな世界観のゲームを何本か作っていく場所。
 
-**『堀田さんちの穴』** — 定年おじさんが、理由も言わずに庭に穴を掘り続ける。
+| # | ゲーム | 状態 | 場所 |
+|---|---|---|---|
+| 1 | 『堀田さんちの穴』— 定年おじさんが、理由も言わずに庭に穴を掘り続ける | 2026-12-05 M3で終了 | [archive/01_horita-ana](archive/01_horita-ana) |
+| 2 | （企画中） | | |
 
 ```bash
-npm install
-npm run dev     # 開発サーバー
-npm test        # 面白さの回帰テスト
-npm run build   # dist/index.html（1ファイルで遊べる）
+npm install                       # 一番上で1回だけ（各ゲームはこの node_modules を使う）
+cd archive/01_horita-ana && npm test && npm run build
 ```
 
-- 企画とビジョン: [docs/00_vision.md](docs/00_vision.md)
-- 研究的根拠: [docs/01_research.md](docs/01_research.md)
-- 開発体制: [docs/04_dev_process.md](docs/04_dev_process.md)
+- 学んだこと: [docs/lessons.md](docs/lessons.md)
+- 研究と根拠: [docs/research_base.md](docs/research_base.md)
+- 決定事項: [docs/decisions.md](docs/decisions.md)

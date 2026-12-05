@@ -1,0 +1,12 @@
+{
+  "name": "horita-ana",
+  "private": true,
+  "version": "0.3.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "test": "vitest run",
+    "bot": "tsx tools/report.ts"
+  }
+}

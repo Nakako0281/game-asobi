@@ -1,13 +1,11 @@
 {
-  "name": "horita-ana",
+  "name": "game-asobi",
   "private": true,
   "version": "0.1.0",
   "type": "module",
   "scripts": {
-    "dev": "vite",
-    "build": "tsc --noEmit && vite build",
-    "test": "vitest run",
-    "bot": "tsx tools/report.ts"
+    "horita:test": "cd archive/01_horita-ana && npm test",
+    "horita:build": "cd archive/01_horita-ana && npm run build"
   },
   "devDependencies": {
     "@types/node": "^22.20.7",
