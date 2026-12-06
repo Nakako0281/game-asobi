@@ -801,7 +801,7 @@ export class Game {
       this.button(W / 2 - 100, by + 76, 200, 40, this.time < this.confirmReset ? 'もう一回押すと 消えます' : 'はじめから', () => this.reset(), '#e6dccb', 14);
       this.text(`${dateOf(this.s.day)}（${this.s.day}日目）　最高 ${meters(this.s.best)}`, W / 2, by - 22, 14, '#fff8e8', 'center', 'rgba(40,24,14,0.6)');
     }
-    this.text('M3 試作版　・　音が出ます', W / 2, H - 24, 12, '#f4e6d0', 'center');
+    this.text('音が出ます', W / 2, H - 24, 12, '#f4e6d0', 'center');
   }
 
   private reset() {
@@ -1613,7 +1613,7 @@ export class Game {
       this.text(v, W - 52, y + 90 + i * 32, 16, INK, 'right');
     });
     this.text(DAY.clearSub, W / 2, y + 200, 13, '#6a5444', 'center');
-    this.text('M3 試作版は ここまで。記録は まだ のばせます', W / 2, y + 222, 11, '#8a7a6a', 'center');
+    this.text('記録は まだ のばせます', W / 2, y + 222, 11, '#8a7a6a', 'center');
     this.button(44, y + 250, 132, 44, 'Xで 見せる', () => this.share(), '#e6dccb', 15);
     this.button(188, y + 248, W - 232, 48, 'まだ 掘る', () => (this.modal = null), AMBER, 18);
   }
