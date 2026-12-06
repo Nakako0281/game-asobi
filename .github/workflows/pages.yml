@@ -26,6 +26,8 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      - name: 面白さの回帰テスト（堀田さん）
+        run: npm run horita:test
       - name: 面白さの回帰テスト（豆腐）
         run: npm run tofu:test
       - name: サイトを作る

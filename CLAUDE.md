@@ -8,9 +8,8 @@
 - docs/decisions.md : リポジトリ全体の決定事項。新しく決めたことは1行追記する
 
 ## 構成
-- archive/ : 終わったゲーム。参考に読むのはよいが、変更しない
-  - archive/01_horita-ana : 『堀田さんちの穴』（M3で終了）。使い回せる部品は docs/lessons.md の最後の表
-- games/ : 作っているゲーム。ゲームごとのフォルダに、src・tools・tests・docs（企画、決定事項、プレイテストの記録）を置く
+- games/ : ゲーム。ゲームごとのフォルダに、src・tools・tests・docs（企画、決定事項、プレイテストの記録）を置く
+  - games/01_horita-ana : 『堀田さんちの穴』（1本目。M3 で一度終えたが、遊んだ人に好評だったので archive から戻して公開）。使い回せる部品は docs/lessons.md の最後の表
   - games/02_tofu : 『豆腐、最強をめざす』（2本目。M2.2）。企画は games/02_tofu/docs/concept.md
 
 ## ルール

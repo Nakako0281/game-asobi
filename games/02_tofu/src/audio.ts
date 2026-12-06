@@ -1,5 +1,5 @@
 // 効果音はすべて Web Audio で合成する（音声ファイルは使わない）
-// 1本目（archive/01_horita-ana/src/audio.ts）の土台を使い回し、豆腐用の音を足した
+// 1本目（games/01_horita-ana/src/audio.ts）の土台を使い回し、豆腐用の音を足した
 
 export class Sfx {
   private ctx: AudioContext | null = null;

@@ -6,7 +6,7 @@
     <title>ゲームあそび</title>
     <meta name="description" content="AIで作っている、ちいさなブラウザゲーム集" />
     <meta property="og:title" content="ゲームあそび" />
-    <meta property="og:description" content="スマホで遊べる、ちいさなゲーム。いまは『豆腐、最強をめざす』" />
+    <meta property="og:description" content="スマホで遊べる、ちいさなゲーム。『堀田さんちの穴』『豆腐、最強をめざす』" />
     <meta property="og:type" content="website" />
     <meta property="og:url" content="https://nakako0281.github.io/game-asobi/" />
     <meta property="og:image" content="https://nakako0281.github.io/game-asobi/tofu/card.png" />
@@ -40,7 +40,9 @@
         font-size: 14px;
       }
       a.card {
-        display: block;
+        display: flex;
+        gap: 14px;
+        align-items: flex-start;
         text-decoration: none;
         color: inherit;
         background: #fbf6e9;
@@ -49,6 +51,13 @@
         padding: 16px 18px;
         margin-bottom: 16px;
         box-shadow: 3px 4px 0 rgba(43, 47, 58, 0.25);
+      }
+      a.card img {
+        width: 64px;
+        height: 64px;
+        border-radius: 14px;
+        border: 2px solid #2b2f3a;
+        flex: none;
       }
       a.card:active {
         transform: translate(2px, 3px);
@@ -71,9 +80,6 @@
         padding: 0 6px;
         margin-top: 10px;
       }
-      .tag.old {
-        background: #e8e2d2;
-      }
       footer {
         color: #8a8478;
         font-size: 12px;
@@ -86,14 +92,20 @@
       <h1>ゲームあそび</h1>
       <p class="lead">スマホで遊べる、ちいさなゲーム。音が出ます。</p>
       <a class="card" href="./tofu/">
-        <div class="name">豆腐、最強をめざす</div>
-        <div class="desc">叩かれるほど 固くなる。当たる瞬間に押して、豆腐の限界をこえろ。</div>
-        <span class="tag">あたらしい</span>
+        <img src="./tofu/icon-180.png" alt="" />
+        <div>
+          <div class="name">豆腐、最強をめざす</div>
+          <div class="desc">叩かれるほど 固くなる。当たる瞬間に押して、豆腐の限界をこえろ。</div>
+          <span class="tag">あたらしい</span>
+        </div>
       </a>
       <a class="card" href="./horita/">
-        <div class="name">堀田さんちの穴</div>
-        <div class="desc">定年おじさんが、理由も言わずに 庭に穴を掘り続ける。</div>
-        <span class="tag old">完成</span>
+        <img src="./horita/icon-180.png" alt="" />
+        <div>
+          <div class="name">堀田さんちの穴</div>
+          <div class="desc">定年おじさんが、理由も言わずに 庭に穴を掘り続ける。</div>
+          <span class="tag">ふっかつ</span>
+        </div>
       </a>
       <footer>記録は、遊んだ端末のブラウザに残ります。</footer>
     </main>

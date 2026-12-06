@@ -7,6 +7,7 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "test": "vitest run",
-    "bot": "tsx tools/report.ts"
+    "bot": "tsx tools/report.ts",
+    "images": "node tools/images.cjs"
   }
 }

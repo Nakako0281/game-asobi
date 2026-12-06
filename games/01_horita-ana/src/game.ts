@@ -1614,7 +1614,21 @@ export class Game {
     });
     this.text(DAY.clearSub, W / 2, y + 200, 13, '#6a5444', 'center');
     this.text('M3 試作版は ここまで。記録は まだ のばせます', W / 2, y + 222, 11, '#8a7a6a', 'center');
-    this.button(W / 2 - 100, y + 248, 200, 48, 'まだ 掘る', () => (this.modal = null), AMBER, 18);
+    this.button(44, y + 250, 132, 44, 'Xで 見せる', () => this.share(), '#e6dccb', 15);
+    this.button(188, y + 248, W - 232, 48, 'まだ 掘る', () => (this.modal = null), AMBER, 18);
+  }
+
+  /** クリアの記録を X などで見せる（豆腐と同じ作り） */
+  private share() {
+    const s = this.s;
+    const z = zukanCount(s.zukan);
+    // 公開先（GitHub Pages など）で開いているときは、遊べる場所の URL もつける（Claude の画面の中では URL が使えないのでつけない）
+    const hosted = /^https?:$/.test(location.protocol) && !/claude|anthropic|usercontent|localhost/.test(location.hostname);
+    const url = hosted ? `\n${location.origin}${location.pathname}` : '';
+    const text = `堀田さんは ${s.day}日かけて、庭から縄文の層まで掘った。理由は言わない。\n最高 ${meters(s.best)}・図鑑 ${z.found}/${z.total}\n#堀田さんちの穴${url}`;
+    const nav = navigator as Navigator & { share?: (d: { text: string }) => Promise<void> };
+    if (nav.share) nav.share({ text }).catch(() => {});
+    else window.open('https://x.com/intent/post?text=' + encodeURIComponent(text), '_blank');
   }
 
   /** 画面を暗くして、どこを押しても下に通さない */
