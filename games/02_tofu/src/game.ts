@@ -3,6 +3,7 @@
 // M2：称号（○○豆腐 → 豆腐ですらない）と相手を分けた。場所（食卓 → 台所 → 豆腐工場）が変わる
 // 手応え（ぷるん、ぎゅっ、ポキッ、音、揺れ、ヒットストップ）は最初の版から入れる（docs/lessons.md）
 import { Sfx } from './audio';
+import { Music } from './music';
 import { BAL, type StageId, type ToppingKind } from './balance';
 import { FIRST_NOT_TOFU, FOE_NAME, STAGES, TITLES, TOPPING_NAME, titleAt, titleIdx, titleWord, toppingLine } from './data/world';
 import { hvText, times } from './format';
@@ -57,6 +58,7 @@ export class Game {
   private pen: Pen;
   private paper: CanvasPattern | null;
   private sfx = new Sfx();
+  private music = new Music(this.sfx); // 場所ごとの BGM
   private s: State;
   private hasSave: boolean;
   private screen: Screen = 'title';
@@ -100,6 +102,7 @@ export class Game {
     this.hasSave = !!saved && saved.runs > 0;
     this.s = saved ?? newState((Math.random() * 1e9) | 0);
     this.sfx.muted = loadPref('muted') === '1';
+    this.music.muted = loadPref('bgm') === '0';
     this.resize();
     window.addEventListener('resize', () => this.resize());
     cv.addEventListener('pointerdown', (e) => this.onPointer(e));
@@ -200,6 +203,7 @@ export class Game {
         // 豆腐が次の場所へ運ばれる（部屋が横にすべる）
         this.stageFrom = BAL.foes[s.foeIdx - 1].stage;
         this.stageT = 0;
+        this.music.play(e.stage);
         this.sfx.whoosh(0.8);
         const st = STAGES[e.stage];
         this.showBanner(`${st.name}に 運ばれた`, st.sub, e.stage === 'kitchen' ? '#7aa6c2' : '#6a6f7a', 1.5);
@@ -308,6 +312,7 @@ export class Game {
       }
       case 'over':
         this.crumbleT = e.r.cleared ? 1.4 : 1.6;
+        this.music.play(null); // 結果の音を聞かせるため、BGM は下げて止める
         if (!e.r.cleared) {
           this.sfx.crumble();
           this.setFace('crumble', 9);
@@ -403,6 +408,7 @@ export class Game {
     this.sy = 0.7;
     this.syV = 4;
     this.pops.push({ x: 230, y: this.T.tableY - 250, text: `VS ${FOE_NAME[foeOf(this.s).id]}`, col: INK, size: 20, life: 1.2, max: 1.2 });
+    this.music.play(foeOf(this.s).stage);
   }
 
   private share() {
@@ -462,6 +468,11 @@ export class Game {
     this.smallButton(W - 64, 10, 54, 26, this.sfx.muted ? '音 OFF' : '音 ON', () => {
       this.sfx.setMuted(!this.sfx.muted);
       savePref('muted', this.sfx.muted ? '1' : '0');
+    });
+    // BGM だけ止めるボタン（効果音は残す）
+    this.smallButton(W - 64, 42, 54, 26, this.music.muted ? 'BGM OFF' : 'BGM ON', () => {
+      this.music.setMuted(!this.music.muted);
+      savePref('bgm', this.music.muted ? '0' : '1');
     });
   }
 

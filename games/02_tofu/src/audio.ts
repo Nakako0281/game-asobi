@@ -28,6 +28,14 @@ export class Sfx {
     for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
   }
 
+  /** BGM（music.ts）が同じ音の出口を使うため。全体の「音 OFF」で BGM も止まる */
+  get context(): AudioContext | null {
+    return this.ctx;
+  }
+  get out(): GainNode | null {
+    return this.ctx ? this.master : null;
+  }
+
   setMuted(m: boolean) {
     this.muted = m;
     if (this.ctx) this.master.gain.setTargetAtTime(m ? 0 : 0.5, this.ctx.currentTime, 0.05);
