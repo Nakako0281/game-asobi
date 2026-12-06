@@ -11,6 +11,8 @@ export interface Title {
   hv: number;
   /** 豆腐の段か（false = 豆腐ですらない） */
   tofu: boolean;
+  /** 硬さの数字がゲーム用に置いた値か（結果の表に数字を出さない）。豆腐の段もそう */
+  placed?: boolean;
 }
 
 /**
@@ -26,7 +28,7 @@ export const TITLES: Title[] = [
   { id: 'yaki', name: '焼き豆腐', hv: 0.14, tofu: true },
   { id: 'atsuage', name: '厚揚げ', hv: 0.4, tofu: true },
   { id: 'koya', name: '高野豆腐', hv: 1.2, tofu: true },
-  { id: 'hashi', name: '割り箸', hv: 4, tofu: false },
+  { id: 'hashi', name: '割り箸', hv: 4, tofu: false, placed: true },
   { id: 'jyuen', name: '10円玉', hv: 60, tofu: false },
   { id: 'pan', name: '鉄のフライパン', hv: 120, tofu: false },
   { id: 'ireba', name: '入れ歯', hv: 350, tofu: false },
@@ -34,6 +36,8 @@ export const TITLES: Title[] = [
   { id: 'quartz', name: '水晶', hv: 1100, tofu: false },
   { id: 'sapphire', name: 'サファイア', hv: 2200, tofu: false },
   { id: 'diamond', name: 'ダイヤモンド', hv: 10000, tofu: false },
+  // エンドレスの先の目標（M2.2）。宇宙でいちばん固いと言われる物。数字はゲーム用に置いた値
+  { id: 'neutron', name: '中性子星', hv: 1e6, tofu: false, placed: true },
 ];
 
 /** 豆腐ですらなくなる、最初の称号の番号 */
@@ -73,6 +77,14 @@ export const FOE_NAME: Record<string, string> = {
   press: 'プレス機',
   cutter: 'ダイヤモンドカッター',
 };
+
+/** 相手の名前。エンドレスの相手は「改」「改二」…がつく */
+export function foeName(f: { id: string; loop?: number }): string {
+  const n = f.loop ?? 0;
+  if (!n) return FOE_NAME[f.id];
+  const k = ['', '', '二', '三', '四', '五', '六', '七', '八', '九'];
+  return `${FOE_NAME[f.id]}・改${n < k.length ? k[n] : n}`;
+}
 
 /** 場所。dish は、そこで崩れたときの1行（説明文は出さず、この1行だけ） */
 export const STAGES: Record<StageId, { name: string; dish: string; sub: string }> = {

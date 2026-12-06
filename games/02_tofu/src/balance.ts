@@ -30,6 +30,8 @@ export interface Foe {
   windup: number;
   /** 出てくる攻撃の型と、その重み */
   patterns: Partial<Record<Pattern, number>>;
+  /** エンドレス（ダイヤモンドカッターのあと）で何周目か。0 = ふつうの相手 */
+  loop?: number;
 }
 
 export const BAL = {
@@ -37,15 +39,15 @@ export const BAL = {
   startHv: 0.002,
 
   // 受け方。当たる瞬間を基準に、押したのがどれだけ前か（秒）
-  //   ジャスト：当たる 0.12秒前〜0.06秒後 / うけた：0.32秒前まで / それ以外：くらった
+  //   ジャスト：当たる 0.09秒前〜0.06秒後 / うけた：0.32秒前まで / それ以外：くらった
   //   空振り：押してから goodBefore 秒たっても何も当たらなかったら、tired 秒ふらついて、押しても効かない
   //   （連打・一定間隔の押し・フェイントにだまされた押しは空振りになる。連続攻撃は、1発ずつ押せば受けられる）
-  timing: { justBefore: 0.12, justAfter: 0.06, goodBefore: 0.32, tired: 0.4 },
+  timing: { justBefore: 0.09, justAfter: 0.06, goodBefore: 0.32, tired: 0.4 },
 
   // 受けた結果。gain：固くなる量の割合 / dmg：かたちが減る割合
   hit: {
     just: { gain: 1, dmg: 0.05 },
-    good: { gain: 0.45, dmg: 0.35 },
+    good: { gain: 0.45, dmg: 0.5 },
     miss: { gain: 0.15, dmg: 1 },
   },
 
@@ -90,25 +92,57 @@ export const BAL = {
   // 場所の切れ目は称号に合わせた：食卓＝豆腐の前半、台所＝豆腐の後半、豆腐工場＝豆腐ですらない段
   foes: [
     // 食卓：ゆっくり。リズムをおぼえる
-    { id: 'spoon', stage: 'table', hv: 0.004, style: 'slam', dmg: 18, windup: 1.0, patterns: { normal: 3, slow: 1 } },
-    { id: 'fork', stage: 'table', hv: 0.009, style: 'poke', dmg: 20, windup: 0.95, patterns: { normal: 3, slow: 1, quick: 1 } },
-    { id: 'hashi', stage: 'table', hv: 0.018, style: 'poke', dmg: 20, windup: 0.9, patterns: { normal: 2, quick: 1, double: 1 } },
-    { id: 'shamoji', stage: 'table', hv: 0.035, style: 'slam', dmg: 22, windup: 0.85, patterns: { normal: 2, slow: 1, double: 1 } },
-    { id: 'koppu', stage: 'table', hv: 0.07, style: 'slam', dmg: 22, windup: 0.8, patterns: { normal: 2, quick: 1, double: 1, feint: 1 } },
+    { id: 'spoon', stage: 'table', hv: 0.004, style: 'slam', dmg: 27, windup: 0.9, patterns: { normal: 3, slow: 1 } },
+    { id: 'fork', stage: 'table', hv: 0.009, style: 'poke', dmg: 30, windup: 0.85, patterns: { normal: 3, slow: 1, quick: 1 } },
+    { id: 'hashi', stage: 'table', hv: 0.018, style: 'poke', dmg: 30, windup: 0.81, patterns: { normal: 2, quick: 1, double: 1 } },
+    { id: 'shamoji', stage: 'table', hv: 0.035, style: 'slam', dmg: 33, windup: 0.77, patterns: { normal: 2, slow: 1, double: 1 } },
+    { id: 'koppu', stage: 'table', hv: 0.07, style: 'slam', dmg: 33, windup: 0.72, patterns: { normal: 2, quick: 1, double: 1, feint: 1 } },
     // 台所：フェイントと連続が増える
-    { id: 'otama', stage: 'kitchen', hv: 0.13, style: 'poke', dmg: 24, windup: 0.8, patterns: { normal: 1, double: 2, quick: 1 } },
-    { id: 'menbo', stage: 'kitchen', hv: 0.25, style: 'bump', dmg: 24, windup: 0.85, patterns: { slow: 2, normal: 1, feint: 1 } },
-    { id: 'surikogi', stage: 'kitchen', hv: 0.5, style: 'slam', dmg: 26, windup: 0.8, patterns: { normal: 1, double: 1, feint: 1, slow: 1 } },
-    { id: 'nabe', stage: 'kitchen', hv: 1.0, style: 'slam', dmg: 26, windup: 0.75, patterns: { normal: 1, quick: 1, double: 1, triple: 1 } },
-    { id: 'nikutataki', stage: 'kitchen', hv: 2.5, style: 'slam', dmg: 28, windup: 0.7, patterns: { normal: 1, slow: 1, feint: 1, double: 1 } },
+    { id: 'otama', stage: 'kitchen', hv: 0.13, style: 'poke', dmg: 36, windup: 0.72, patterns: { normal: 1, double: 2, quick: 1 } },
+    { id: 'menbo', stage: 'kitchen', hv: 0.25, style: 'bump', dmg: 36, windup: 0.77, patterns: { slow: 2, normal: 1, feint: 1 } },
+    { id: 'surikogi', stage: 'kitchen', hv: 0.5, style: 'slam', dmg: 39, windup: 0.72, patterns: { normal: 1, double: 1, feint: 1, slow: 1 } },
+    { id: 'nabe', stage: 'kitchen', hv: 1.0, style: 'slam', dmg: 39, windup: 0.68, patterns: { normal: 1, quick: 1, double: 1, triple: 1 } },
+    { id: 'nikutataki', stage: 'kitchen', hv: 2.5, style: 'slam', dmg: 42, windup: 0.63, patterns: { normal: 1, slow: 1, feint: 1, double: 1 } },
     // 豆腐工場：機械。いちばん速い
-    { id: 'tekkyu', stage: 'factory', hv: 15, style: 'bump', dmg: 30, windup: 0.7, patterns: { normal: 1, double: 1, slow: 1 } },
-    { id: 'drill', stage: 'factory', hv: 80, style: 'poke', dmg: 34, windup: 0.55, patterns: { triple: 2, quick: 1, double: 1 } },
-    { id: 'hammer', stage: 'factory', hv: 400, style: 'slam', dmg: 36, windup: 0.55, patterns: { feint: 2, slow: 1, double: 1, quick: 1 } },
-    { id: 'press', stage: 'factory', hv: 1800, style: 'slam', dmg: 40, windup: 0.6, patterns: { slow: 2, feint: 1, double: 1, triple: 1 } },
-    { id: 'cutter', stage: 'factory', hv: 10000, style: 'chop', dmg: 45, windup: 0.45, patterns: { triple: 2, feint: 2, quick: 1, slow: 1 } },
+    { id: 'tekkyu', stage: 'factory', hv: 15, style: 'bump', dmg: 54, windup: 0.58, patterns: { normal: 1, double: 1, slow: 1 } },
+    { id: 'drill', stage: 'factory', hv: 80, style: 'poke', dmg: 61, windup: 0.46, patterns: { triple: 2, quick: 1, double: 1 } },
+    { id: 'hammer', stage: 'factory', hv: 400, style: 'slam', dmg: 65, windup: 0.46, patterns: { feint: 2, slow: 1, double: 1, quick: 1 } },
+    { id: 'press', stage: 'factory', hv: 1800, style: 'slam', dmg: 72, windup: 0.5, patterns: { slow: 2, feint: 1, double: 1, triple: 1 } },
+    { id: 'cutter', stage: 'factory', hv: 10000, style: 'chop', dmg: 81, windup: 0.37, patterns: { triple: 2, feint: 2, quick: 1, slow: 1 } },
   ] as Foe[],
+
+  // エンドレス（M2.2）：ダイヤモンドカッターを折っても終わらない。崩れるまで工場の機械が「改」「改二」…と出てくる
+  //   n 番目（1から）の相手：強さ = 最後の相手 × mult^n、ふりかぶり = 最後 × windupDecay^n（windupMin まで）、
+  //   攻撃 = 最後 × dmgGrow^n（dmgMax まで）。速さが上がり続けるので、どんなに上手でもいつかは崩れる
+  //   （上限で点数がそろってしまうのを防ぐ。オーナー：簡単に最後までいってクリアできてしまう）
+  endless: {
+    mult: 8,
+    windupDecay: 0.95,
+    windupMin: 0.3,
+    dmgGrow: 1.04,
+    dmgMax: 100,
+    patterns: { quick: 2, double: 2, triple: 3, feint: 3, slow: 1 } as Partial<Record<Pattern, number>>,
+  },
 };
+
+/** i 番目の相手。ふつうの並びを越えたら、エンドレスの相手を作る（工場の機械を順に使い回す） */
+export function foeAt(i: number): Foe {
+  const list = BAL.foes;
+  if (i < list.length) return list[i];
+  const last = list[list.length - 1];
+  const factory = list.filter((f) => f.stage === 'factory');
+  const n = i - (list.length - 1);
+  const base = factory[(n - 1) % factory.length];
+  const E = BAL.endless;
+  return {
+    ...base,
+    hv: last.hv * Math.pow(E.mult, n),
+    windup: Math.max(E.windupMin, last.windup * Math.pow(E.windupDecay, n)),
+    dmg: Math.min(E.dmgMax, last.dmg * Math.pow(E.dmgGrow, n)),
+    patterns: E.patterns,
+    loop: Math.floor((n - 1) / factory.length) + 1,
+  };
+}
 
 export type ToppingKind = keyof typeof BAL.topping.kinds;
 export const TOPPING_KINDS = Object.keys(BAL.topping.kinds) as ToppingKind[];

@@ -4,8 +4,8 @@
 // 手応え（ぷるん、ぎゅっ、ポキッ、音、揺れ、ヒットストップ）は最初の版から入れる（docs/lessons.md）
 import { Sfx } from './audio';
 import { Music } from './music';
-import { BAL, type StageId, type ToppingKind } from './balance';
-import { FIRST_NOT_TOFU, FOE_NAME, STAGES, TITLES, TOPPING_NAME, titleAt, titleIdx, titleWord, toppingLine } from './data/world';
+import { BAL, type StageId, type ToppingKind, foeAt } from './balance';
+import { FIRST_NOT_TOFU, STAGES, TITLES, TOPPING_NAME, titleAt, titleIdx, titleWord, toppingLine, foeName } from './data/world';
 import { hvText, times } from './format';
 import { type GameEvent, type State, catchTopping, drain, foeOf, newState, press, startRun, step } from './logic';
 import { INK, Pen, paperPattern } from './render/pen';
@@ -17,7 +17,6 @@ const FONT = '"Klee One", "Hiragino Maru Gothic ProN", "Yu Gothic", "Meiryo", sa
 const AMBER = '#f2b544';
 const CREAM = '#fbf6e9';
 const LOG_MIN = Math.log10(0.001);
-const LOG_MAX = Math.log10(20000);
 
 const rnd = (a: number, b: number) => a + Math.random() * (b - a);
 const clamp = (x: number, a: number, b: number) => Math.max(a, Math.min(b, x));
@@ -197,11 +196,11 @@ export class Game {
     const T = this.T;
     switch (e.t) {
       case 'enter':
-        this.pops.push({ x: 230, y: T.tableY - 250, text: `VS ${FOE_NAME[foeOf(s).id]}`, col: INK, size: 20, life: 1.2, max: 1.2 });
+        this.pops.push({ x: 230, y: T.tableY - 250, text: `VS ${foeName(foeOf(s))}`, col: INK, size: 20, life: 1.2, max: 1.2 });
         break;
       case 'stage': {
         // 豆腐が次の場所へ運ばれる（部屋が横にすべる）
-        this.stageFrom = BAL.foes[s.foeIdx - 1].stage;
+        this.stageFrom = foeAt(s.foeIdx - 1).stage;
         this.stageT = 0;
         this.music.play(e.stage);
         this.sfx.whoosh(0.8);
@@ -209,6 +208,12 @@ export class Game {
         this.showBanner(`${st.name}に 運ばれた`, st.sub, e.stage === 'kitchen' ? '#7aa6c2' : '#6a6f7a', 1.5);
         break;
       }
+      case 'endless':
+        // ダイヤモンドカッターを折った。終わらずに、工場の奥へ続く
+        this.showBanner('ダイヤモンドカッターを 折った！', 'まだ 続く。工場の 奥へ', '#e0702c', 2);
+        this.flash = 0.6;
+        this.sfx.result(true);
+        break;
       case 'title': {
         // 称号が上がった。豆腐ですらなくなった瞬間がいちばん大きい
         const t = TITLES[e.idx];
@@ -297,7 +302,7 @@ export class Game {
         break;
       }
       case 'break': {
-        const f = BAL.foes[e.idx];
+        const f = foeAt(e.idx);
         const pos = this.foePos(true);
         this.foeBreak = { id: f.id, x: pos.x, y: pos.y, t: 0 };
         this.sfx.snap();
@@ -305,21 +310,20 @@ export class Game {
         this.flash = 0.35;
         this.stop = 0.09;
         this.setFace('shine', 0.8);
-        this.pops.push({ x: 240, y: T.tableY - 280, text: `${FOE_NAME[f.id]}が 折れた！`, col: '#e0702c', size: 22, life: 1.2, max: 1.2 });
+        this.pops.push({ x: 240, y: T.tableY - 280, text: `${foeName(f)}が 折れた！`, col: '#e0702c', size: 22, life: 1.2, max: 1.2 });
         for (let i = 0; i < 30; i++)
           this.particles.push({ x: pos.x + rnd(-30, 30), y: pos.y + rnd(-30, 10), vx: rnd(-300, 300), vy: rnd(-420, -60), life: rnd(0.6, 1.1), max: 1.1, col: pickArr(['#fff3b0', AMBER, '#ffffff']), r: rnd(2, 4), g: 700 });
         break;
       }
       case 'over':
-        this.crumbleT = e.r.cleared ? 1.4 : 1.6;
+        // M2.2 からはエンドレスなので、どの回も最後は崩れて終わる
+        this.crumbleT = 1.6;
         this.music.play(null); // 結果の音を聞かせるため、BGM は下げて止める
-        if (!e.r.cleared) {
-          this.sfx.crumble();
-          this.setFace('crumble', 9);
-          this.shake = 0.6;
-          for (let i = 0; i < 40; i++)
-            this.particles.push({ x: T.x + rnd(-T.w / 2, T.w / 2), y: T.y - rnd(0, T.h), vx: rnd(-160, 160), vy: rnd(-260, -40), life: rnd(0.8, 1.4), max: 1.4, col: pickArr([CREAM, '#e8e2d2', '#ffffff']), r: rnd(3, 7), g: 800 });
-        }
+        this.sfx.crumble();
+        this.setFace('crumble', 9);
+        this.shake = 0.6;
+        for (let i = 0; i < 40; i++)
+          this.particles.push({ x: T.x + rnd(-T.w / 2, T.w / 2), y: T.y - rnd(0, T.h), vx: rnd(-160, 160), vy: rnd(-260, -40), life: rnd(0.8, 1.4), max: 1.4, col: pickArr([CREAM, '#e8e2d2', '#ffffff']), r: rnd(3, 7), g: 800 });
         break;
     }
   }
@@ -407,7 +411,7 @@ export class Game {
     this.pops = [];
     this.sy = 0.7;
     this.syV = 4;
-    this.pops.push({ x: 230, y: this.T.tableY - 250, text: `VS ${FOE_NAME[foeOf(this.s).id]}`, col: INK, size: 20, life: 1.2, max: 1.2 });
+    this.pops.push({ x: 230, y: this.T.tableY - 250, text: `VS ${foeName(foeOf(this.s))}`, col: INK, size: 20, life: 1.2, max: 1.2 });
     this.music.play(foeOf(this.s).stage);
   }
 
@@ -699,7 +703,7 @@ export class Game {
     // まな板
     p.rect(T.x - 100, T.y - 4, 200, 14, { fill: '#e8d3ad', lw: 2.4 }, 4);
     // 豆腐
-    const crumble = s.phase === 'over' && !s.last?.cleared;
+    const crumble = s.phase === 'over';
     const sink = crumble ? clamp(1 - this.crumbleT / 1.6, 0, 1) : 0;
     const cracks = Math.ceil((1 - s.shape / s.shapeMax) * 5 - 0.01);
     drawTofu(p, {
@@ -804,7 +808,7 @@ export class Game {
       const f = foeOf(s);
       const need = f.hv / s.hv;
       p.rect(W - 206, 92, 196, 50, { fill: 'rgba(251,246,233,0.9)', lw: 2 }, 8);
-      this.text(FOE_NAME[f.id], W - 196, 108, 14, INK);
+      this.text(foeName(f), W - 196, 108, 14, INK);
       this.text(need > 1 ? `折るまで あと ${times(need)}` : 'もう 折れる！', W - 196, 128, 13, need > 1 ? '#6a6a6a' : '#e0702c');
     }
     // ---- 下：かたち
@@ -823,6 +827,8 @@ export class Game {
   private drawGauge(x: number, y0: number, y1: number, hv: number) {
     const p = this.pen;
     const c = this.ctx;
+    // 上の端は、ダイヤモンドの少し上。エンドレスで越えたら、いまの硬さに合わせて伸びる
+    const LOG_MAX = Math.max(Math.log10(20000), Math.log10(Math.max(hv, 1)) + 0.6);
     const yOf = (v: number) => y1 - ((Math.log10(Math.max(v, 1e-6)) - LOG_MIN) / (LOG_MAX - LOG_MIN)) * (y1 - y0);
     p.rect(x - 10, y0 - 6, 20, y1 - y0 + 12, { fill: '#f6f3ea', lw: 2.2 }, 10);
     const yy = clamp(yOf(hv), y0, y1);
@@ -913,8 +919,8 @@ export class Game {
       if (here) p.rect(40, y - row / 2 + 1, W - 80, row - 2, { fill: '#ffe29a', lw: 2 }, 6);
       const col = i <= markIdx ? INK : hidden ? '#b8b0a0' : '#8a8478';
       this.text(hidden ? '？？？' : it.name, 64, y, 13, col);
-      // 硬さの数字は、豆腐でない段だけ（豆腐の段はゲーム用に置いた値なので出さない）
-      if (!hidden && !it.tofu) this.text(hvText(it.hv), W - 60, y, 12, col, 'right');
+      // 硬さの数字は、本物の目安がある段だけ（豆腐の段・割り箸・中性子星はゲーム用に置いた値なので出さない）
+      if (!hidden && !it.tofu && !it.placed) this.text(hvText(it.hv), W - 60, y, 12, col, 'right');
       if (here) p.rect(44, y - 7, 14, 11, { fill: '#fff', lw: 1.8 }, 2);
     }
     this.text('↑ 固い', 30, top - 4, 11, '#8a8478');

@@ -67,10 +67,23 @@ describe('豆腐ですらなくなる（称号の後半）', () => {
     expect(rate(runsOf('rough'))).toBeLessThanOrEqual(0.1);
   });
 
-  it('ダイヤモンドカッターまで折るのは、上手な人でもまれ（2割まで）', () => {
+  it('ダイヤモンドカッターまで折るのは、上手な人で1〜4割（M2.2：ここで終わらず、エンドレスに続く）', () => {
     const c = runsOf('sharp').filter((r) => r.cleared).length / N;
-    expect(c).toBeGreaterThan(0);
-    expect(c).toBeLessThanOrEqual(0.2);
+    expect(c).toBeGreaterThanOrEqual(0.1);
+    expect(c).toBeLessThanOrEqual(0.4);
+  });
+});
+
+describe('エンドレス（M2.2）', () => {
+  const expert = runsOf('expert');
+  it('とても上手な人でも、かならず崩れる（いちばん長くて3分まで）', () => {
+    expect(Math.max(...expert.map((r) => r.secs))).toBeLessThan(180);
+  });
+
+  it('カッターの先でも、どこまで行けたかで差がつく（とても上手な人の上位1割は、まん中より相手1.5体ぶん＝20倍以上 固い）', () => {
+    const hv = expert.filter((r) => r.cleared).map((r) => r.hv).sort((a, b) => a - b);
+    expect(hv.length).toBeGreaterThanOrEqual(5);
+    expect(hv[Math.floor(hv.length * 0.9)]).toBeGreaterThan(hv[Math.floor(hv.length / 2)] * 20);
   });
 });
 

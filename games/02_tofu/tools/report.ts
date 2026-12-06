@@ -12,6 +12,7 @@ const pct = (xs: number[], p: number) => [...xs].sort((a, b) => a - b)[Math.min(
 console.log(`腕前ごとの点数（${N}回）。まん中の値と、上位1割の値`);
 console.log('腕前      | 薬味   | 長さ(秒) | 点数まん中             | 上位1割                | 最大コンボ | ジャスト率 | 脱豆腐 | クリア');
 const rows: [Skill, Catch][] = [
+  ['expert', 'safe'],
   ['sharp', 'safe'],
   ['normal', 'safe'],
   ['normal', 'never'],

@@ -2,7 +2,7 @@
 // 1回の挑戦 = 豆腐1丁。毎回同じ豆腐・同じ条件で始まる（強化なし。結果は腕前だけで決まる）
 // 相手に叩かれるたびに水が抜けて固くなる。当たる瞬間にふんばる（ジャスト）と大きく固くなり、続けるとコンボで伸びる
 // 受けそこねると「かたち」が減り、0 で崩れる。ときどき降ってくる薬味を取ると回復する（取るのも「押す」なので危険もある）
-import { BAL, type Foe, type Pattern, type StageId, type ToppingKind, TOPPING_KINDS, hardenMult } from './balance';
+import { BAL, type Foe, type Pattern, type StageId, type ToppingKind, TOPPING_KINDS, foeAt, hardenMult } from './balance';
 import { STAGES, TITLES } from './data/world';
 
 export const SAVE_VERSION = 3; // M2：相手の並びが変わった（最高記録だけ引きつぐ）
@@ -15,6 +15,7 @@ export interface RunResult {
   hv: number;
   prevBest: number;
   newBest: boolean;
+  /** ダイヤモンドカッターを折ったか（M2.2 からは、折っても続く） */
   cleared: boolean;
   dish: string;
   secs: number;
@@ -54,6 +55,7 @@ export type GameEvent =
   | { t: 'comboBreak'; combo: number }
   | { t: 'title'; idx: number; first: boolean } // 称号が上がった（first：これまでの最高より上）
   | { t: 'stage'; stage: StageId } // 場所が変わった
+  | { t: 'endless' } // ダイヤモンドカッターを折った（ここからエンドレス）
   | { t: 'break'; idx: number }
   | { t: 'toppingSpawn'; id: number }
   | { t: 'topping'; kind: ToppingKind; heal: number }
@@ -85,6 +87,7 @@ export interface State {
   impactAt: number;
   runT: number;
   runBroke: number;
+  runCleared: boolean;
   counts: Record<Quality, number>;
   combo: number;
   maxCombo: number;
@@ -121,6 +124,7 @@ export function newState(seed = 1): State {
     impactAt: -9,
     runT: 0,
     runBroke: 0,
+    runCleared: false,
     counts: { just: 0, good: 0, miss: 0 },
     combo: 0,
     maxCombo: 0,
@@ -170,7 +174,7 @@ function pickWeighted<K extends string>(s: State, w: Partial<Record<K, number>>)
 }
 
 export function foeOf(s: State): Foe {
-  return BAL.foes[Math.min(s.foeIdx, BAL.foes.length - 1)];
+  return foeAt(s.foeIdx);
 }
 
 export function startRun(s: State) {
@@ -181,6 +185,7 @@ export function startRun(s: State) {
   s.foeIdx = 0;
   s.runT = 0;
   s.runBroke = 0;
+  s.runCleared = false;
   s.counts = { just: 0, good: 0, miss: 0 };
   s.combo = 0;
   s.maxCombo = 0;
@@ -195,7 +200,7 @@ export function startRun(s: State) {
 }
 
 function enterFoe(s: State) {
-  const prev = s.foeIdx > 0 ? BAL.foes[s.foeIdx - 1].stage : null;
+  const prev = s.foeIdx > 0 ? foeAt(s.foeIdx - 1).stage : null;
   const stage = foeOf(s).stage;
   if (prev && prev !== stage) {
     setPhase(s, 'enter', BAL.stageEnterTime);
@@ -342,25 +347,30 @@ function resolveHit(s: State) {
     s.queue = [];
     s.events.push({ t: 'break', idx: s.foeIdx });
     setPhase(s, 'broken', BAL.breakTime);
-    if (s.foeIdx === BAL.foes.length - 1) endRun(s, true);
+    // ダイヤモンドカッター（ふつうの並びの最後）を折った。M2.2 から終わらずに、エンドレスへ続く
+    if (s.foeIdx === BAL.foes.length - 1) {
+      s.runCleared = true;
+      s.events.push({ t: 'endless' });
+    }
     return;
   }
   if (s.shape <= 0) {
-    endRun(s, false);
+    endRun(s);
     return;
   }
   s.follow = true;
   nextSegment(s);
 }
 
-function endRun(s: State, cleared: boolean) {
+function endRun(s: State) {
+  const cleared = s.runCleared;
   const stage = foeOf(s).stage;
   const r: RunResult = {
     hv: s.hv,
     prevBest: s.best,
     newBest: s.hv > s.best,
     cleared,
-    dish: cleared ? 'ダイヤモンドカッターまで 折りました' : STAGES[stage].dish,
+    dish: STAGES[stage].dish,
     secs: s.runT,
     broke: s.runBroke,
     counts: { ...s.counts },

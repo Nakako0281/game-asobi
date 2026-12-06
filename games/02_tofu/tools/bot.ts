@@ -5,9 +5,13 @@ import { type RunResult, type State, catchTopping, drain, newState, press, start
 
 /**
  * 腕前。当たる何秒前に押すか（mean）と、そのばらつき（sd）、フェイントにだまされる割合（trick）
- * 目安：ジャストの幅は 0.18秒（当たる0.12秒前〜0.06秒後）
+ * 目安：ジャストの幅は 0.15秒（当たる0.09秒前〜0.06秒後）
+ * M2.2：当たったあとに押す（mean+ずれ が 0 より小さい）こともできるようにした。前は押せずに「くらった」になっていた
+ *       人は、攻撃が始まってから REACT 秒は押せない（見てから動くまでの時間）。続けて来る2発目以降は枠が先に見えるので待たない
  */
+export const REACT = 0.2;
 export const SKILLS = {
+  expert: { mean: 0.02, sd: 0.03, trick: 0.05 }, // とても上手な人（オーナーくらい。M2.2 で追加）
   sharp: { mean: 0.04, sd: 0.04, trick: 0.1 }, // 上手な人
   normal: { mean: 0.05, sd: 0.08, trick: 0.3 }, // ふつうの人
   rough: { mean: 0.08, sd: 0.14, trick: 0.5 }, // 雑な人
@@ -43,6 +47,7 @@ export function runBot(o: { skill: Skill; catch?: Catch; seed?: number; runs?: n
     let planned: number | null = null;
     let fooled = false;
     let lastAuto = -9;
+    let canPressAt = 0; // この時刻より前は、反応が間に合わず押せない
     while (s.phase === 'fight' && s.runT < 1200) {
       const tti = timeToImpact(s);
       if (o.skill === 'mash' || o.skill === 'metronome') {
@@ -62,7 +67,9 @@ export function runBot(o: { skill: Skill; catch?: Catch; seed?: number; runs?: n
           }
         }
         if (tti != null && planned == null) planned = sk.mean + sk.sd * gauss(r);
-        if (tti != null && planned != null && tti <= planned) {
+        // 当たるまでの秒数。当たった直後（impact）は負の値になる
+        const left = tti ?? (s.foePhase === 'impact' ? s.impactAt - s.runT : null);
+        if (left != null && planned != null && planned > -90 && left <= planned && s.runT >= canPressAt) {
           press(s);
           planned = -99; // この攻撃ではもう押さない
         }
@@ -77,7 +84,11 @@ export function runBot(o: { skill: Skill; catch?: Catch; seed?: number; runs?: n
           if (policy === 'greedy' || quiet) catchTopping(s, tp.id);
         }
       step(s, dt);
-      for (const e of drain(s)) if (e.t === 'windup') planned = null; // 連続攻撃の2発目以降も、1発ずつ押す
+      for (const e of drain(s))
+        if (e.t === 'windup') {
+          planned = null; // 連続攻撃の2発目以降も、1発ずつ押す
+          if (!e.follow) canPressAt = s.runT + REACT;
+        }
     }
     rep.runs.push(s.last!);
   }
