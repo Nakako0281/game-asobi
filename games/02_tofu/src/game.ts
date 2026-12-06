@@ -710,10 +710,15 @@ export class Game {
       const g = this.guideBox();
       const L = 0.8; // この秒数でわくから豆腐まで しぼむ
       const scOf = (t: number) => Math.min(2.3, 1 + (0.9 * t) / L);
+      // わくは、外側に明るいふち（クリーム色）をつけて描く。工場の灰色の壁でも見えるように（オーナー 2026-12-06）
       const frame = (sc: number, alpha: number, col: string, lw: number) => {
+        const x = g.cx - (g.w / 2) * sc;
+        const y = g.cy - (g.h / 2) * sc;
         c.save();
+        c.globalAlpha = alpha * 0.85;
+        p.rect(x, y, g.w * sc, g.h * sc, { stroke: CREAM, lw: lw + 5 }, 10);
         c.globalAlpha = alpha;
-        p.rect(g.cx - (g.w / 2) * sc, g.cy - (g.h / 2) * sc, g.w * sc, g.h * sc, { stroke: col, lw }, 10);
+        p.rect(x, y, g.w * sc, g.h * sc, { stroke: col, lw }, 10);
         c.restore();
       };
       // 止まっているわく（ここに重なったら当たる）
