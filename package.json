@@ -5,7 +5,9 @@
   "type": "module",
   "scripts": {
     "horita:test": "cd archive/01_horita-ana && npm test",
-    "horita:build": "cd archive/01_horita-ana && npm run build"
+    "horita:build": "cd archive/01_horita-ana && npm run build",
+    "tofu:test": "cd games/02_tofu && npm test",
+    "site": "node site/build.mjs"
   },
   "devDependencies": {
     "@types/node": "^22.20.7",

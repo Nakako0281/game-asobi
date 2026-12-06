@@ -1,0 +1,23 @@
+// 公開用のサイトを site-dist/ に作る（GitHub Pages に出す）
+//   site-dist/index.html … ゲームの一覧（site/index.html）
+//   site-dist/tofu/      … 豆腐、最強をめざす
+//   site-dist/horita/    … 堀田さんちの穴（archive は変更しないので、出力先だけ外に向ける）
+// 使い方：リポジトリの一番上で npm run site
+import { execSync } from 'node:child_process';
+import { copyFileSync, mkdirSync, rmSync } from 'node:fs';
+
+const OUT = 'site-dist';
+const GAMES = [
+  { dir: 'games/02_tofu', path: 'tofu' },
+  { dir: 'archive/01_horita-ana', path: 'horita' },
+];
+
+rmSync(OUT, { recursive: true, force: true });
+mkdirSync(OUT, { recursive: true });
+for (const g of GAMES) {
+  console.log(`--- ${g.dir} → ${OUT}/${g.path}/`);
+  execSync(`npx tsc --noEmit -p ${g.dir}`, { stdio: 'inherit' });
+  execSync(`npx vite build ${g.dir} --outDir ${process.cwd()}/${OUT}/${g.path} --emptyOutDir`, { stdio: 'inherit' });
+}
+copyFileSync('site/index.html', `${OUT}/index.html`);
+console.log(`\nできた：${OUT}/`);

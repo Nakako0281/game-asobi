@@ -15,3 +15,10 @@ cd games/02_tofu && npm test && npm run build   # dist/index.html（1ファイ�
 - 学んだこと: [docs/lessons.md](docs/lessons.md)
 - 研究と根拠: [docs/research_base.md](docs/research_base.md)
 - 決定事項: [docs/decisions.md](docs/decisions.md)
+
+## 公開（GitHub Pages）
+push すると `.github/workflows/pages.yml` が、豆腐のテストを通してから `npm run site` で `site-dist/` を作り、GitHub Pages に出す。
+
+```bash
+npm run site   # site-dist/（一覧・tofu/・horita/）を手元で作る
+```

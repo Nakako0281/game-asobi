@@ -412,7 +412,10 @@ export class Game {
     const tl = toppingLine(r.toppings);
     const tp = tl ? `（${tl}）` : '';
     const head = t.tofu ? `豆腐を鍛えたら「${t.name}」になった${tp}。` : `豆腐を鍛えたら「${t.name}」くらい固くなった${tp}。もう豆腐ですらない。`;
-    const text = `${head}硬さ ${hvText(r.hv)} HV・最大コンボ ${r.maxCombo}\n#豆腐最強をめざす`;
+    // 公開先（GitHub Pages など）で開いているときは、遊べる場所の URL もつける（Claude の画面の中では URL が使えないのでつけない）
+    const hosted = /^https?:$/.test(location.protocol) && !/claude|anthropic|usercontent|localhost/.test(location.hostname);
+    const url = hosted ? `\n${location.origin}${location.pathname}` : '';
+    const text = `${head}硬さ ${hvText(r.hv)} HV・最大コンボ ${r.maxCombo}\n#豆腐最強をめざす${url}`;
     const nav = navigator as Navigator & { share?: (d: { text: string }) => Promise<void> };
     if (nav.share) nav.share({ text }).catch(() => {});
     else window.open('https://x.com/intent/post?text=' + encodeURIComponent(text), '_blank');

@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="ja">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>ゲームあそび</title>
+    <meta name="description" content="AIで作っている、ちいさなブラウザゲーム集" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Klee+One:wght@600&display=swap" rel="stylesheet" />
+    <style>
+      body {
+        margin: 0;
+        min-height: 100vh;
+        background: #f3e7d3;
+        color: #2b2f3a;
+        font-family: 'Klee One', 'Hiragino Maru Gothic ProN', 'Yu Gothic', sans-serif;
+        font-weight: 600;
+      }
+      main {
+        max-width: 480px;
+        margin: 0 auto;
+        padding: 32px 18px 48px;
+      }
+      h1 {
+        font-size: 28px;
+        margin: 0 0 6px;
+      }
+      .lead {
+        color: #6a6a6a;
+        margin: 0 0 28px;
+        font-size: 14px;
+      }
+      a.card {
+        display: block;
+        text-decoration: none;
+        color: inherit;
+        background: #fbf6e9;
+        border: 3px solid #2b2f3a;
+        border-radius: 14px;
+        padding: 16px 18px;
+        margin-bottom: 16px;
+        box-shadow: 3px 4px 0 rgba(43, 47, 58, 0.25);
+      }
+      a.card:active {
+        transform: translate(2px, 3px);
+        box-shadow: 1px 1px 0 rgba(43, 47, 58, 0.25);
+      }
+      .name {
+        font-size: 22px;
+      }
+      .desc {
+        font-size: 14px;
+        color: #4a4a4a;
+        margin-top: 6px;
+      }
+      .tag {
+        display: inline-block;
+        font-size: 12px;
+        background: #f2b544;
+        border: 2px solid #2b2f3a;
+        border-radius: 6px;
+        padding: 0 6px;
+        margin-top: 10px;
+      }
+      .tag.old {
+        background: #e8e2d2;
+      }
+      footer {
+        color: #8a8478;
+        font-size: 12px;
+        margin-top: 32px;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>ゲームあそび</h1>
+      <p class="lead">スマホで遊べる、ちいさなゲーム。音が出ます。</p>
+      <a class="card" href="./tofu/">
+        <div class="name">豆腐、最強をめざす</div>
+        <div class="desc">叩かれるほど 固くなる。当たる瞬間に押して、豆腐の限界をこえろ。</div>
+        <span class="tag">あたらしい</span>
+      </a>
+      <a class="card" href="./horita/">
+        <div class="name">堀田さんちの穴</div>
+        <div class="desc">定年おじさんが、理由も言わずに 庭に穴を掘り続ける。</div>
+        <span class="tag old">完成</span>
+      </a>
+      <footer>記録は、遊んだ端末のブラウザに残ります。</footer>
+    </main>
+  </body>
+</html>
