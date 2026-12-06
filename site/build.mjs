@@ -2,9 +2,10 @@
 //   site-dist/index.html … ゲームの一覧（site/index.html）
 //   site-dist/tofu/      … 豆腐、最強をめざす
 //   site-dist/horita/    … 堀田さんちの穴（archive は変更しないので、出力先だけ外に向ける）
+//   site/assets/<path>/ にある宣伝用の画像（カード画像・アイコン）は、そのゲームのフォルダに置く
 // 使い方：リポジトリの一番上で npm run site
 import { execSync } from 'node:child_process';
-import { copyFileSync, mkdirSync, rmSync } from 'node:fs';
+import { copyFileSync, cpSync, existsSync, mkdirSync, rmSync } from 'node:fs';
 
 const OUT = 'site-dist';
 const GAMES = [
@@ -18,6 +19,7 @@ for (const g of GAMES) {
   console.log(`--- ${g.dir} → ${OUT}/${g.path}/`);
   execSync(`npx tsc --noEmit -p ${g.dir}`, { stdio: 'inherit' });
   execSync(`npx vite build ${g.dir} --outDir ${process.cwd()}/${OUT}/${g.path} --emptyOutDir`, { stdio: 'inherit' });
+  if (existsSync(`site/assets/${g.path}`)) cpSync(`site/assets/${g.path}`, `${OUT}/${g.path}`, { recursive: true });
 }
 copyFileSync('site/index.html', `${OUT}/index.html`);
 console.log(`\nできた：${OUT}/`);
