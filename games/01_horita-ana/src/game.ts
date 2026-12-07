@@ -2,7 +2,7 @@
 // M3：1日 = 1回の挑戦。掘る（体力が尽きるまで）→ 引き上げられる → 縁側で強化 → 次の日
 // M4：地層を7つに。画面は地層ごとの縮尺で描く（vDepth）。ポチは強いほど速く動く。回覧板は日付と進み具合で選ぶ。
 //     縁側の札は「あした 約○m」。庭の稼ぎは夜に設備から飛んでくる。光る何かは地面に埋まっている
-import { BAL, CHAPTER_BOSSES, FACILITY_IDS, type FacilityId, type UpgradeKind, UPGRADE_KINDS, bottleSecs, bottleTier, facilityDepth, facilityIncome, facilityTier, kakeraDepth, pochiDps, pochiTier, stratumSpan, toolPower, toolTier } from './balance';
+import { BAL, CHAPTER_BOSSES, FACILITY_IDS, type FacilityId, type UpgradeKind, UPGRADE_KINDS, bottleSecs, bottleTier, facilityDepth, stratumAt, facilityIncome, facilityTier, kakeraDepth, namedTier, pochiDps, pochiTier, stratumSpan, toolPower, toolTier } from './balance';
 import { Sfx } from './audio';
 import { POCHI_NAMES, RARITY_COLORS, RARITY_NAMES, STRATA, TOOL_NAMES } from './data/strata';
 import { POCHI_TIER_LINES, SATO, TIER_LINES, TOSHIKO, evoLine, evoName, kakeraName } from './data/lines';
@@ -173,6 +173,7 @@ export class Game {
   private flash = 0; // 道具が変わった瞬間の白い光
   private powerYesterday = 0;
   private modal: null | 'zukan' | 'clear' = null;
+  private zukanPage = 0;
   /** 力つきてから縁側が出るまでの残り時間（引き上げの演出） */
   private rope = 0;
   /** 縁側でトシ子さんが言うこと（その日の事実だけ） */
@@ -602,10 +603,12 @@ export class Game {
         this.flash = 0.7;
         if (e.kind === 'tool') {
           this.banners.push({ title: `道具が「${toolName(e.tier)}」に！`, sub: `力 ×${fmtMult(BAL.tool.tierMult)}`, col: AMBER });
-          this.shopLine = TIER_LINES[Math.min(e.tier, 10)] ?? '';
+          const nt = namedTier(e.tier, BAL.tool.nameAt);
+          this.shopLine = (nt.extra === 0 ? TIER_LINES[nt.i] : TIER_LINES[10]) ?? '';
         } else if (e.kind === 'pochi') {
           this.banners.push({ title: `${pochiName(e.tier)}！`, sub: `ポチの力 ×${fmtMult(BAL.pochi.tierMult)}`, col: AMBER });
-          this.shopLine = POCHI_TIER_LINES[Math.min(e.tier, 7)] ?? '';
+          const nt = namedTier(e.tier, BAL.pochi.nameAt);
+          this.shopLine = (nt.extra === 0 ? POCHI_TIER_LINES[nt.i] : '') ?? '';
         } else if (e.kind === 'bottle') {
           this.banners.push({ title: `${bottleName(e.tier)}に なった`, sub: '入れ物が 大きくなった', col: '#7cb4d8' });
         }
@@ -754,7 +757,7 @@ export class Game {
         break;
       }
       case 'clear':
-        this.say('toshiko', e.k === CHAPTER_BOSSES[0] ? TOSHIKO.clear : TOSHIKO.clear2);
+        this.say('toshiko', [TOSHIKO.clear, TOSHIKO.clear2, TOSHIKO.clear3][Math.max(0, CHAPTER_BOSSES.indexOf(e.k))]);
         this.clearPending = e.k;
         break;
     }
@@ -1151,8 +1154,8 @@ export class Game {
       const ropeEnd = Math.min(L.heroY - 70, L.sceneY + t * 400);
       const lift = Math.max(0, t - 0.9) * 260;
       p.line(L.heroX + 4, L.sceneY - 10, L.heroX + 4, Math.min(ropeEnd, L.heroY - 70 - lift), { stroke: '#d8b98a', lw: 3 });
-      drawHorita(p, L.heroX, L.heroY - lift, { tier: toolTier(s.toolLv), swing: 0, t: this.time, squash: lift > 0 ? 0 : 0.8, evo: s.evo });
-    } else drawHorita(p, L.heroX, L.heroY, { tier: toolTier(s.toolLv), swing: this.swing, t: this.time, squash: this.squash, evo: s.evo });
+      drawHorita(p, L.heroX, L.heroY - lift, { tier: toolLook(toolTier(s.toolLv)), swing: 0, t: this.time, squash: lift > 0 ? 0 : 0.8, evo: s.evo });
+    } else drawHorita(p, L.heroX, L.heroY, { tier: toolLook(toolTier(s.toolLv)), swing: this.swing, t: this.time, squash: this.squash, evo: s.evo });
 
     // 土ぼこり
     for (const q of this.particles) {
@@ -1263,6 +1266,41 @@ export class Game {
           p.poly([x + 7, y, x + 12, y - 4, x + 12, y + 4], { fill: '#e8eef0', lw: 1.4 });
         }
         break;
+      case 'steam':
+        // マントル温泉：ゆげ・あたたかい石・湯おけ
+        if (v < 0.45) {
+          p.circle(x, y, 6, { fill: 'rgba(250,240,230,0.5)', stroke: 'none' });
+          p.circle(x + 7, y - 5, 4, { fill: 'rgba(250,240,230,0.4)', stroke: 'none' });
+        } else if (v < 0.8) p.ellipse(x, y, 8, 5, { fill: '#e0602a', lw: 1.6 });
+        else {
+          p.rect(x - 7, y - 4, 14, 9, { fill: '#e8c890', lw: 1.4 }, 2);
+          p.line(x - 7, y - 1, x + 7, y - 1, { stroke: '#a87a4a', lw: 1 });
+        }
+        break;
+      case 'core':
+        // 地球の核：光る粒・鉄のかたまり
+        if (v < 0.55) p.circle(x, y, 3 + v * 4, { fill: '#ffe08a', stroke: 'none' });
+        else p.poly([x - 8, y + 4, x - 5, y - 5, x + 6, y - 6, x + 9, y + 3], { fill: '#8a6a4a', lw: 1.6 });
+        break;
+      case 'ura':
+        // 地球の裏側：根っこ・小石・サッカーボールのかけら
+        if (v < 0.45) p.poly([x - 10, y - 6, x - 2, y, x + 4, y - 2, x + 10, y + 6], { stroke: '#5c3b22', lw: 2 }, false);
+        else if (v < 0.8) p.ellipse(x, y, 7, 4.5, { fill: '#c8b08a', lw: 1.6 });
+        else p.circle(x, y, 5, { fill: '#ffffff', lw: 1.4 });
+        break;
+      case 'sky':
+        // 空：雲・鳥・ひこうき
+        if (v < 0.5) {
+          p.circle(x - 6, y, 6, { fill: '#ffffff', stroke: 'none' });
+          p.circle(x + 3, y - 3, 8, { fill: '#ffffff', stroke: 'none' });
+          p.circle(x + 11, y + 1, 5, { fill: '#ffffff', stroke: 'none' });
+        } else if (v < 0.85) p.poly([x - 7, y - 3, x, y + 1, x + 7, y - 3], { stroke: INK, lw: 1.6 }, false);
+        else {
+          p.ellipse(x, y, 10, 2.5, { fill: '#f4f4f4', lw: 1.2 });
+          p.line(x - 2, y, x + 3, y - 6, { lw: 1.2 });
+        }
+        break;
+      case 'town':
       default:
         // 地底人の町：あかりのついた窓・小さな家・電柱
         if (v < 0.45) {
@@ -1525,7 +1563,7 @@ export class Game {
     c.scale(sc, sc);
     c.translate(0, -gy);
     drawGarden(p, gy, { house: houseStage(s), garden: s.garden, t: this.time, bump: this.buildBump });
-    drawHorita(p, 220, gy, { tier: toolTier(s.toolLv), swing: 0, t: this.time, squash: 0, evo: s.evo });
+    drawHorita(p, 220, gy, { tier: toolLook(toolTier(s.toolLv)), swing: 0, t: this.time, squash: 0, evo: s.evo });
     if (s.pochiLv > 0) drawPochi(p, 262, gy, { t: this.time, digging: false, tier: pochiTier(s.pochiLv) });
     c.restore();
     this.nightPay(sc, gy);
@@ -1633,7 +1671,7 @@ export class Game {
     // ---- 下：図鑑と、次の日へ
     const by = H - bottomH + 4;
     const z = zukanCount(s.zukan);
-    this.button(16, by, 104, 48, `図鑑 ${z.found}/${z.total}`, () => (this.modal = 'zukan'), '#e6dccb', 13);
+    this.button(16, by, 104, 48, `図鑑 ${z.found}/${z.total}`, () => ((this.zukanPage = 99), (this.modal = 'zukan')), '#e6dccb', 13);
     this.button(130, by, W - 146, 48, 'あしたも 掘る', () => this.nextDay(), AMBER, 20);
     this.text(DAY.night, W / 2, by + 60, 10, '#8a7a6a', 'center');
 
@@ -1775,7 +1813,7 @@ export class Game {
     let hint = '';
     if (kind === 'tool') {
       const t = toolTier(lv);
-      drawTool(p, t, ix - 14, iy + 6, t >= 5 ? 0.45 : 0.6);
+      drawTool(p, toolLook(t), ix - 14, iy + 6, t >= 5 ? 0.45 : 0.6);
       const rest = BAL.tool.tierEvery - (lv % BAL.tool.tierEvery);
       hint = rest <= 3 ? `あと${rest}で ${toolName(t + 1)}` : toolName(t);
     } else if (kind === 'bottle') {
@@ -1908,15 +1946,45 @@ export class Game {
       this.uiParticles.push({ x, y, vx: rnd(-160, 160), vy: rnd(-260, -60), life: 0.7, max: 0.7, col: pick([AMBER, '#fff3b0', '#ffffff', '#e07a5f']), r: rnd(2, 4) });
   }
 
-  // ---- 3つ目の岩盤を割ったとき
+  /** エンディングの地球：日本の庭から、まっすぐ裏側まで 1本の穴。堀田さんは 裏側で 顔を出している */
+  private drawEarthHole(cx: number, cy: number, r: number) {
+    const p = this.pen;
+    p.circle(cx, cy, r, { fill: '#6fa8dc', lw: 2.4 });
+    p.poly([cx - 30, cy - 38, cx - 8, cy - 46, cx + 10, cy - 30, cx - 6, cy - 16, cx - 28, cy - 22], { fill: '#7cb36a', lw: 1.6 });
+    p.poly([cx + 14, cy + 6, cx + 36, cy + 2, cx + 40, cy + 26, cx + 22, cy + 40, cx + 12, cy + 24], { fill: '#7cb36a', lw: 1.6 });
+    p.circle(cx, cy, r * 0.28, { fill: '#f0a040', stroke: 'none' });
+    const t = Math.min(1, this.time % 4);
+    p.line(cx, cy - r, cx, cy - r + 2 * r * t, { stroke: '#3a2a1e', lw: 3 });
+    p.circle(cx, cy - r, 3, { fill: '#d9534a', lw: 1.2 });
+    this.text('日本', cx + 10, cy - r - 8, 11, '#6a5444');
+    this.text('ブラジル', cx + 10, cy + r + 10, 11, '#6a5444');
+    if (t >= 1) {
+      // 裏側なので、さかさまに 顔を出している（本人は 気にしていない）
+      const c = this.ctx;
+      c.save();
+      c.translate(cx, cy + r);
+      c.rotate(Math.PI);
+      c.scale(0.3, 0.3);
+      drawHorita(p, 0, 0, { tier: toolLook(toolTier(this.s.toolLv)), swing: 0, t: this.time, squash: 0, evo: this.s.evo });
+      c.restore();
+    }
+  }
+
+  // ---- 区切りの岩盤を割ったとき（3枚目・6枚目・10枚目）
   private drawClearCard() {
     const s = this.s;
     const p = this.pen;
     this.dim(() => (this.modal = null));
-    const y = this.H * 0.18;
-    const ch = DAY.chapters[Math.max(0, CHAPTER_BOSSES.indexOf(this.clearK))];
-    p.rect(24, y, W - 48, 320, { fill: PAPER, lw: 3 }, 16);
+    let y = this.H * (this.clearK === CHAPTER_BOSSES[CHAPTER_BOSSES.length - 1] ? 0.08 : 0.18);
+    const ci = Math.max(0, CHAPTER_BOSSES.indexOf(this.clearK));
+    const ch = DAY.chapters[ci];
+    // M5：さいごの区切り（地球の裏側に貫通）だけ、地球の絵を足す（終わりの印象が全体の印象になる：ピーク・エンド）
+    const ending = ci === CHAPTER_BOSSES.length - 1;
+    const ey = ending ? 120 : 0;
+    p.rect(24, y, W - 48, 320 + ey, { fill: PAPER, lw: 3 }, 16);
     this.text(ch.title, W / 2, y + 40, 24, INK, 'center');
+    if (ending) this.drawEarthHole(W / 2, y + 120, 52);
+    y += ey;
     const z = zukanCount(s.zukan);
     const rows = [
       ['かかった日数', `${s.day}日（${dateOf(s.day)}）`],
@@ -1966,8 +2034,23 @@ export class Game {
     const z = zukanCount(s.zukan);
     this.text('ユウタの標本箱（図鑑）', W / 2, top + 26, 20, INK, 'center');
     this.text(`${z.found} / ${z.total} 種類　地層ごとに そろえると 土代が上がる`, W / 2, top + 50, 11, '#6a5444', 'center');
+    // M5：地層が11になって1枚に入らないので、入るぶんずつ ページに分ける（まだ行っていない地層は ページに出さない）
+    const hOf = (k: number) => 28 + Math.ceil(STRATA[k].items.length / 2) * 17 + 8;
+    const shown = Math.max(1, Math.min(STRATA.length, stratumAt(s.best) + 1));
+    const pages: number[][] = [[]];
+    let acc = 0;
+    for (let k = 0; k < shown; k++) {
+      if (acc + hOf(k) > bottom - 64 - (top + 72) && pages[pages.length - 1].length) {
+        pages.push([]);
+        acc = 0;
+      }
+      pages[pages.length - 1].push(k);
+      acc += hOf(k);
+    }
+    const pg = Math.min(this.zukanPage, pages.length - 1);
     let y = top + 72;
-    STRATA.forEach((st, k) => {
+    pages[pg].forEach((k) => {
+      const st = STRATA[k];
       const done = isSetComplete(s.zukan, k);
       const n = st.items.filter((it) => s.zukan[it.id]).length;
       p.rect(26, y, W - 52, 20, { fill: st.color, lw: 1.8 }, 6);
@@ -1986,6 +2069,11 @@ export class Game {
       y += Math.ceil(st.items.length / 2) * 17 + 8;
     });
     this.button(W / 2 - 70, bottom - 54, 140, 40, 'とじる', () => (this.modal = null), AMBER, 15);
+    if (pages.length > 1) {
+      this.text(`${pg + 1} / ${pages.length}`, W / 2, bottom - 64, 11, '#8a7a6a', 'center');
+      if (pg > 0) this.button(28, bottom - 54, 80, 40, '◀ まえ', () => (this.zukanPage = pg - 1), '#e6dccb', 14);
+      if (pg < pages.length - 1) this.button(W - 108, bottom - 54, 80, 40, 'つぎ ▶', () => (this.zukanPage = pg + 1), '#e6dccb', 14);
+    }
   }
 
   private drawMenu() {
@@ -2032,11 +2120,16 @@ function fmtMult(m: number): string {
 }
 
 function toolName(tier: number): string {
-  return tier < TOOL_NAMES.length ? TOOL_NAMES[tier] : `${TOOL_NAMES[TOOL_NAMES.length - 1]} 改${tier - TOOL_NAMES.length + 2}`;
+  const { i, extra } = namedTier(tier, BAL.tool.nameAt);
+  return extra > 0 ? `${TOOL_NAMES[i]} 改${extra + 1}` : TOOL_NAMES[i];
 }
 
+/** 道具の見た目（名前のある道具の番号） */
+const toolLook = (tier: number) => namedTier(tier, BAL.tool.nameAt).i;
+
 function pochiName(tier: number): string {
-  return tier < POCHI_NAMES.length ? POCHI_NAMES[tier] : `${POCHI_NAMES[POCHI_NAMES.length - 1]}+${tier - POCHI_NAMES.length + 1}`;
+  const { i, extra } = namedTier(tier, BAL.pochi.nameAt);
+  return extra > 0 ? `${POCHI_NAMES[i]}+${extra}` : POCHI_NAMES[i];
 }
 
 function bottleName(tier: number): string {

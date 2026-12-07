@@ -25,10 +25,10 @@ export const BAL = {
     h0: 135,
     m0: 100,
     // 4〜6番目（縄文・恐竜・地底湖）は tools/tune_m4.ts が探した値（M4.1：進化で掘る力が3日に1回 2倍になるぶん、硬い）。G は F^0.386（M3 と同じ「硬さと土代の関係」）
-    F: [28, 3.7, 6.5, 16.3, 60, 12.1],
-    G: [3.619, 1.657, 2.06, 2.937, 4.857, 2.618],
-    J: [3.75, 2.86, 12.1, 3.6, 8.5, 8.5],
-    K: [1.04, 49, 35, 23, 73, 73],
+    F: [28, 3.7, 6.5, 16.3, 60, 12.1, 10, 10, 10, 10],
+    G: [3.619, 1.657, 2.06, 2.937, 4.857, 2.618, 2.432, 2.432, 2.432, 2.432],
+    J: [3.75, 2.86, 12.1, 3.6, 8.5, 8.5, 8.5, 8.5, 8.5, 8.5],
+    K: [1.04, 49, 35, 23, 73, 73, 73, 73, 73, 73],
     // 底なしの最後の地層：endlessSpan m 掘るあいだに、硬さが gEnd 倍・土代が qEnd 倍（M3 の 1m あたり 1.004・1.002 を200m ぶん）
     gEnd: 2.22,
     qEnd: 1.49,
@@ -45,7 +45,14 @@ export const BAL = {
     { top: 250, bottom: 400, h0: 0, h1: 0, m0: 0, m1: 0, bossMeters: 40 },
     { top: 400, bottom: 1000, h0: 0, h1: 0, m0: 0, m1: 0, bossMeters: 141 },
     { top: 1000, bottom: 3000, h0: 0, h1: 0, m0: 0, m1: 0, bossMeters: 185 },
-    { top: 3000, bottom: Infinity, h0: 0, h1: 0, m0: 0, m1: 0, bossMeters: 0 },
+    // M5：地底人の町にも岩盤（町内会の会議）を置き、マントル温泉・地球の核・地球の裏側を足す。裏側の岩盤を割ると 貫通（エンディング）
+    //   深さは本物の地球に合わせる（核の中心 6371km、裏側 12742km）。縮尺は地層ごとなので、遊び心地は 深さの数字に左右されない
+    { top: 3000, bottom: 10000, h0: 0, h1: 0, m0: 0, m1: 0, bossMeters: 100 },
+    { top: 10000, bottom: 100000, h0: 0, h1: 0, m0: 0, m1: 0, bossMeters: 100 },
+    { top: 100000, bottom: 6371000, h0: 0, h1: 0, m0: 0, m1: 0, bossMeters: 100 },
+    { top: 6371000, bottom: 12742000, h0: 0, h1: 0, m0: 0, m1: 0, bossMeters: 100 },
+    // 空（ブラジル側）：貫通したあとも 掘りつづける（底なし。空を掘る）
+    { top: 12742000, bottom: Infinity, h0: 0, h1: 0, m0: 0, m1: 0, bossMeters: 0 },
   ] as Stratum[],
 
   // 掘り方。堀田さんは放っておいても掘る（autoSwing 回/秒）。画面を押している間は「ふんばり」で boostSwing 回/秒
@@ -54,10 +61,12 @@ export const BAL = {
 
   // 道具（1振りの力）。cost = cost0 × costR^(Lv-1)、最初の1回はタダ（進捗付与効果）
   // 力 = power0 × Lv × tierMult^(Lv÷10 の切り捨て)。10Lv ごとに道具が変わって力が tierMult 倍（マイルストーン倍率）
-  tool: { cost0: 28, costR: 1.127, power0: 1, tierEvery: 10, tierMult: 2.35 },
+  // nameAt：名前のある道具が始まる段（toolTier）。M4 までは段ごとに名前が変わり、名前がつきると「金のスコップ 改N」だった
+  //   M5 の道具（おたま・地球用ドリル・なにか）は、その地層に着くころの段に置く（足した名前が、セーブを読んだ瞬間に全部 出てしまわないように）
+  tool: { cost0: 28, costR: 1.127, power0: 1, tierEvery: 10, tierMult: 2.35, nameAt: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 31, 37, 45] },
 
   // ポチ（いっしょに掘る）。押さなくても効く強化軸。最高記録が unlockDepth を越えると縁側で買えるようになる
-  pochi: { unlockDepth: 20, cost0: 37000, costR: 1.49, dps0: 1.28, tierEvery: 10, tierMult: 2.35 },
+  pochi: { unlockDepth: 20, cost0: 37000, costR: 1.49, dps0: 1.28, tierEvery: 10, tierMult: 2.35, nameAt: [0, 1, 2, 3, 4, 5, 6, 7, 20, 23, 26] },
 
   // 庭の設備（M3）：決まった深さに「大物」が埋まっていて、掘り当てると庭に設備を建てられる。毎晩お金が入る（先行投資）
   //   穴の強化（道具・体力・ポチ）＝ 今すぐ深く / 庭の設備 ＝ あとから稼ぐ。この2つで迷う
@@ -107,7 +116,8 @@ export const BAL = {
     spacing: [0.009, 0.022],
     passed: 6,
     ahead: 10,
-    endlessSpan: 7000,
+    // M5：底なしの地層は空（12742km〜）になったので、地球の半径ぶん。M4 の地底人の町（7000m）は長さのある地層になった
+    endlessSpan: 6371000,
     jitter: 0.25,
     rarities: [
       { weight: 70, value: 0.6 }, // ふつう
@@ -145,8 +155,8 @@ export const FACILITY_IDS: FacilityId[] = ['well', 'onsen', 'oil', 'museum'];
 
 /** 地層の数 */
 export const STRATA_COUNT = BAL.strata.length;
-/** 区切りの岩盤：これを はじめて割ると、ひと区切りの画面（共有できる）。M3 のクリア（3枚目）と、M4 の6枚目 */
-export const CHAPTER_BOSSES = [2, 5];
+/** 区切りの岩盤：これを はじめて割ると、ひと区切りの画面（共有できる）。M3 のクリア（3枚目）と、M4 の6枚目、M5 の10枚目（地球の裏側に貫通） */
+export const CHAPTER_BOSSES = [2, 5, 9];
 /** 岩盤がある地層の数（最後の地層は底なし） */
 export const BOSS_COUNT = BAL.strata.filter((st) => isFinite(st.bottom)).length;
 
@@ -221,6 +231,13 @@ buildStrata();
 
 export function toolTier(lv: number): number {
   return Math.floor(lv / BAL.tool.tierEvery);
+}
+
+/** 段 tier の名前：nameAt の何番目の名前か（i）と、そこから いくつ上か（extra。0 なら 名前が変わった段） */
+export function namedTier(tier: number, nameAt: number[]): { i: number; extra: number } {
+  let i = 0;
+  while (i + 1 < nameAt.length && nameAt[i + 1] <= tier) i++;
+  return { i, extra: tier - nameAt[i] };
 }
 
 export function pochiTier(lv: number): number {

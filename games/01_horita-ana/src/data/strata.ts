@@ -25,7 +25,7 @@ export interface StratumInfo {
   color: string;
   dark: string;
   line: string;
-  decor: 'garden' | 'showa' | 'edo' | 'jomon' | 'dino' | 'lake' | 'town';
+  decor: 'garden' | 'showa' | 'edo' | 'jomon' | 'dino' | 'lake' | 'town' | 'steam' | 'core' | 'ura' | 'sky';
   boss: BossInfo | null;
   items: Item[];
 }
@@ -187,14 +187,19 @@ export const STRATA: StratumInfo[] = [
     ],
   },
   {
-    name: '地底人の町（試掘中）',
-    sub: '3000m〜　ここから先は 準備中',
+    name: '地底人の町',
+    sub: '3km〜10km',
     enter: 'お父さん、町が あるわよ。……回覧板、まわってくるかしら',
     color: '#6b5e74',
     dark: '#554a5d',
     line: '#443b4b',
     decor: 'town',
-    boss: null,
+    boss: {
+      name: '町内会の会議（長い）',
+      hpLabel: '議題',
+      intro: 'お父さん、会議に 出てるわよ。……議題が 多いわね',
+      win: '会議、終わったのね。決まったことは ないみたい',
+    },
     items: [
       { id: 'chitei_kairan', name: '地底の回覧板', rarity: 0, note: '「地上で 穴をほっている人がいます。気をつけましょう」と書いてある。' },
       { id: 'receipt', name: '地底コンビニのレシート', rarity: 0, note: '「もやし 1袋」。' },
@@ -203,6 +208,100 @@ export const STRATA: StratumInfo[] = [
       { id: 'kaiinsho', name: '町内会の 会員証', rarity: 1, note: 'おじいちゃんの名前が、もう 書いてあった。' },
       { id: 'manju', name: '地底まんじゅう', rarity: 2, note: 'しずかな味。佐藤さんが ひとつ食べて、もうひとつ 買った。' },
       { id: 'hyosatsu', name: '地底の 堀田さんの表札', rarity: 3, note: '「堀田」と書いてある。となりは「佐藤」。' },
+      { id: 'gijiroku', name: '会議の議事録', rarity: 1, note: '3時間ぶん。「つづきは 来週」で終わっている。' },
+    ],
+  },
+  // ---- M5：マントル温泉 → 地球の核 → 地球の裏側 → （貫通）→ 空（ブラジル側）
+  {
+    name: 'マントル温泉',
+    sub: '10km〜100km',
+    enter: 'お父さん、あったかいわね。……タオル、持っていく？',
+    color: '#b8553a',
+    dark: '#963f29',
+    line: '#7a321f',
+    decor: 'steam',
+    boss: {
+      name: 'のぼせ',
+      hpLabel: 'ゆだり',
+      intro: 'お父さん、顔が 赤いわよ。……のぼせたわね',
+      win: '水、飲んだのね。えらいわ',
+    },
+    items: [
+      { id: 'onsen_manju', name: '温泉まんじゅう', rarity: 0, note: 'あたたかい。マントルで ふかしてある。' },
+      { id: 'taoru', name: '頭にのせるタオル', rarity: 0, note: 'たたんである。だれかが 置いていった。' },
+      { id: 'oke', name: '黄色い湯おけ', rarity: 0, note: '底に 字が書いてある。読めない。' },
+      { id: 'onsen_tamago', name: 'マントル卵', rarity: 1, note: '黄身まで かたい。佐藤さんは 塩をかけた。' },
+      { id: 'fruit_gyunyu', name: 'フルーツ牛乳のびん', rarity: 1, note: 'ふたが まだ ついている。冷えていない。' },
+      { id: 'noren', name: '「ゆ」の のれん', rarity: 1, note: 'くぐると、また 穴だった。' },
+      { id: 'kaisuken', name: '回数券（のこり1枚）', rarity: 2, note: '有効期限は「地球が冷えるまで」。' },
+      { id: 'magma_ishi', name: 'まだ あたたかい石', rarity: 3, note: 'カイロの かわりに なる。おばあちゃんが 持っていった。' },
+    ],
+  },
+  {
+    name: '地球の核',
+    sub: '100km〜6,371km',
+    enter: 'お父さん、まぶしいわね。……ここ、どなたかの お宅？',
+    color: '#d9832a',
+    dark: '#b8661a',
+    line: '#8f4e14',
+    decor: 'core',
+    boss: {
+      name: '地球の大家さん',
+      hpLabel: 'お話',
+      intro: 'お父さん、大家さんよ。ごあいさつ してね',
+      win: '大家さん、「どうぞ」って。お茶まで いただいたわ',
+    },
+    items: [
+      { id: 'yunomi', name: '大家さんの湯のみ', rarity: 1, note: 'まだ あたたかい。お茶は ぬるめ。' },
+      { id: 'yachin', name: '家賃の通帳', rarity: 0, note: '最後の記帳は 46億年前。' },
+      { id: 'kagi', name: '地球の合いかぎ', rarity: 2, note: 'どこの かぎかは わからない。たぶん 地球。' },
+      { id: 'kairanban_core', name: 'いちばん古い回覧板', rarity: 0, note: '「火山の噴火に 気をつけましょう」。' },
+      { id: 'zabuton', name: 'ふかふかの座布団', rarity: 0, note: '大家さんの。すわらなかった。' },
+      { id: 'tetsu', name: '鉄のかたまり', rarity: 0, note: 'とても重い。佐藤さんは 重さで 値段をつけた。' },
+      { id: 'jishaku', name: 'ものすごい磁石', rarity: 1, note: 'スコップが くっついて はなれない。' },
+      { id: 'keiyakusho', name: '地球の賃貸契約書', rarity: 3, note: '借りている人の欄に「人類」と書いてある。' },
+    ],
+  },
+  {
+    name: '地球の裏側',
+    sub: '6,371km〜12,742km　ここから 上り',
+    enter: 'お父さん、ここから 上りよ。……どっちが 上かしら',
+    color: '#9a7a4a',
+    dark: '#7f6338',
+    line: '#634c2a',
+    decor: 'ura',
+    boss: {
+      name: 'さいごの地面（ブラジル側）',
+      hpLabel: 'のこり',
+      intro: 'お父さん、上から 音楽が 聞こえるわ',
+      win: 'お父さん、明るいわよ',
+    },
+    items: [
+      { id: 'sandal', name: 'ビーチサンダル', rarity: 0, note: '片方だけ。サイズは 堀田さんと 同じ。' },
+      { id: 'brazil_tsuchi', name: 'ブラジルの土', rarity: 0, note: '庭の土と、あまり 変わらない。' },
+      { id: 'coffee', name: 'コーヒー豆', rarity: 0, note: 'いい においがする。おばあちゃんが ひいた。' },
+      { id: 'soccer_ball', name: 'サッカーボール', rarity: 1, note: 'だれかが 地面の下に けった。' },
+      { id: 'sakasa_kairan', name: 'さかさまの回覧板', rarity: 1, note: '字も さかさま。内容は「ゴミ出しは 火曜日」。' },
+      { id: 'hagaki', name: '地球の裏からの はがき', rarity: 2, note: '「そちらは 夜ですか」。こっちは 夕方だった。' },
+      { id: 'hotta_br', name: 'ホッタさんの写真', rarity: 3, note: 'ブラジルにも 庭に穴をほる人が いるらしい。真顔。' },
+    ],
+  },
+  {
+    name: '空（ブラジル側）',
+    sub: '12,742km〜　地球を ぬけた。まだ 掘れる',
+    enter: 'お父さん、空よ。……空も 掘れるのね',
+    color: '#8ec5e8',
+    dark: '#6fa9d0',
+    line: '#5a90b8',
+    decor: 'sky',
+    boss: null,
+    items: [
+      { id: 'hane', name: '鳥の羽', rarity: 0, note: '白い。どの鳥のかは わからない。' },
+      { id: 'fusen', name: 'だれかの風船', rarity: 0, note: 'まだ ういている。ひもを 柱に むすんだ。' },
+      { id: 'kumo', name: 'ちいさな雲', rarity: 1, note: 'さわると つめたい。図鑑に はさめなかった。' },
+      { id: 'kinaishoku', name: '機内食のプリン', rarity: 1, note: 'スプーンつき。佐藤さんは 買わなかった。' },
+      { id: 'tako', name: 'たこあげの たこ', rarity: 2, note: '糸の先は ブラジルの こどもに つながっていた。' },
+      { id: 'tsuki_ishi', name: '月の石（たぶん）', rarity: 3, note: '佐藤さんは「たぶん」の分だけ 安く買った。' },
     ],
   },
 ];
@@ -211,6 +310,6 @@ export const RARITY_NAMES = ['ふつう', 'めずらしい', 'レア', 'でん�
 export const RARITY_COLORS = ['#a89a86', '#5aa36b', '#4f86c6', '#d9a23a'] as const;
 
 /** 道具の名前（段階ごと） */
-export const TOOL_NAMES = ['素手', '移植ごて', 'スコップ', 'ツルハシ', '電動ドリル', '削岩機', '重機（手持ち）', 'よくわからない機械', 'シールドマシン（手持ち）', 'ロケット（下向き）', '金のスコップ'];
+export const TOOL_NAMES = ['素手', '移植ごて', 'スコップ', 'ツルハシ', '電動ドリル', '削岩機', '重機（手持ち）', 'よくわからない機械', 'シールドマシン（手持ち）', 'ロケット（下向き）', '金のスコップ', 'マントル用おたま', 'ドリル（地球用）', 'なにか（とがっている）'];
 /** ポチの呼び名（段階ごと） */
-export const POCHI_NAMES = ['ポチ', 'ポチ（本気）', 'ポチ（安全第一）', 'ポチ（伝説）', 'ポチ（神話）', 'ポチ（概念）', 'ポチ（地底でも人気）', 'ポチ（町内会長）'];
+export const POCHI_NAMES = ['ポチ', 'ポチ（本気）', 'ポチ（安全第一）', 'ポチ（伝説）', 'ポチ（神話）', 'ポチ（概念）', 'ポチ（地底でも人気）', 'ポチ（町内会長）', 'ポチ（温泉通）', 'ポチ（大家さんの犬）', 'ポチ（ブラジルでも ポチ）'];

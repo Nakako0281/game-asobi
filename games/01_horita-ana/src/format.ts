@@ -30,11 +30,19 @@ export function num(n: number): string {
   return n.toLocaleString('ja-JP');
 }
 
-/** 深さ：12.34m / 123.4m / 1,234m */
+/** 深さ：12.34m / 123.4m / 1,234m / 12.34km / 1,234km（M5：地球の裏側は 12,742km） */
 export function meters(m: number): string {
   if (m < 100) return m.toFixed(2) + 'm';
   if (m < 1000) return m.toFixed(1) + 'm';
-  return Math.floor(m).toLocaleString('ja-JP') + 'm';
+  if (m < 10000) return Math.floor(m).toLocaleString('ja-JP') + 'm';
+  return km(m);
+}
+
+function km(m: number): string {
+  const k = m / 1000;
+  if (k < 100) return (Math.floor(k * 100) / 100).toFixed(2) + 'km';
+  if (k < 1000) return (Math.floor(k * 10) / 10).toFixed(1) + 'km';
+  return Math.floor(k).toLocaleString('ja-JP') + 'km';
 }
 
 /** 1タップや毎秒の進み：3.2cm / 1.25m */
@@ -42,7 +50,8 @@ export function smallMeters(m: number): string {
   if (m < 0.01) return (m * 100).toFixed(2) + 'cm';
   if (m < 1) return (m * 100).toFixed(1) + 'cm';
   if (m < 100) return m.toFixed(2) + 'm';
-  return Math.floor(m).toLocaleString('ja-JP') + 'm';
+  if (m < 10000) return Math.floor(m).toLocaleString('ja-JP') + 'm';
+  return km(m);
 }
 
 export function clock(sec: number): string {

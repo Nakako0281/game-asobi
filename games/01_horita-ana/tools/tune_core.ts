@@ -339,3 +339,140 @@ export function loss4(m: Measure4, others = true) {
       out(m.toolOnly / m.total, 1.15, 1e9) + out(m.cheapest / m.total, 0, 1.6) + out(m.forecast / m.total, 0, 1.2) + out(m.idle / m.total, 0, 2) + out(m.noEvo / m.total, 1.3, 1e9);
   return 20 * hard + l(m.seg4, TARGET4.seg) + l(m.seg5, TARGET4.seg) + l(m.seg6, TARGET4.seg) + 2 * l(m.record, 0.8) + l(m.runMed, 90) + l(m.evoGap, TARGET4.evoGap);
 }
+
+// ---- M5：地底人の町・マントル温泉・地球の核・地球の裏側（7〜10枚目の岩盤）の探索。6枚目まで（M4.1 のつまみ）は動かさない
+// 目標の根拠は docs/01_research.md §3（M5）。M4 と同じ「岩盤1枚 10〜20分」「1日の長さが のびつづけない」「進化は3日くらいに1回」
+
+export interface P5 {
+  F7: number;
+  F8: number;
+  F9: number;
+  F10: number;
+  J6: number;
+  J7: number;
+  J8: number;
+  J9: number;
+  K6: number;
+  K7: number;
+  K8: number;
+  K9: number;
+  boss7: number;
+  boss8: number;
+  boss9: number;
+  boss10: number;
+}
+
+export const RANGE5: Record<keyof P5, [number, number, boolean]> = {
+  F7: [1.5, 200, true],
+  F8: [1.5, 200, true],
+  F9: [1.5, 200, true],
+  F10: [1.5, 200, true],
+  J6: [1.2, 50, true],
+  J7: [1.2, 50, true],
+  J8: [1.2, 50, true],
+  J9: [1.2, 50, true],
+  K6: [1, 300, true],
+  K7: [1, 300, true],
+  K8: [1, 300, true],
+  K9: [1, 300, true],
+  boss7: [1, 1e6, true],
+  boss8: [1, 1e7, true],
+  boss9: [1, 1e8, true],
+  boss10: [1, 1e8, true],
+};
+
+export const M5_BOSSES = [6, 7, 8, 9];
+export const M5_LAST = 9;
+
+export function apply5(p: P5) {
+  BAL.curve.F = [...BAL.curve.F.slice(0, 6), p.F7, p.F8, p.F9, p.F10];
+  BAL.curve.G = BAL.curve.F.map((f) => f ** GAMMA);
+  BAL.curve.J = [...BAL.curve.J.slice(0, 6), p.J6, p.J7, p.J8, p.J9];
+  BAL.curve.K = [...BAL.curve.K.slice(0, 6), p.K6, p.K7, p.K8, p.K9];
+  buildStrata();
+  BAL.strata[6].bossMeters = p.boss7;
+  BAL.strata[7].bossMeters = p.boss8;
+  BAL.strata[8].bossMeters = p.boss9;
+  BAL.strata[9].bossMeters = p.boss10;
+}
+
+/** 10枚目（貫通）まで遊んだ1人ぶんの数字（M5）。6枚目を割ったあとの日だけを見る */
+export function stats5(r: BotReport) {
+  const NO = 1e5;
+  const from = r.breakDay[5] ?? r.days.length;
+  const upTo = r.breakDay[M5_LAST] ?? r.days.length;
+  const ds = r.days.slice(from, upTo);
+  const secs = ds.map((d) => d.secs).sort((a, b) => a - b);
+  const seg = (k: number) => (r.breakT[k] != null && r.breakT[k - 1] != null ? r.breakT[k] - r.breakT[k - 1] : NO);
+  const tries = M5_BOSSES.map((k) => (r.breakDay[k] != null && r.reachDay[k] != null ? r.breakDay[k] - r.reachDay[k] + 1 : 99));
+  const evo = r.evoDays.filter((d) => d > from && d <= upTo);
+  return {
+    seg7: seg(6),
+    seg8: seg(7),
+    seg9: seg(8),
+    seg10: seg(9),
+    total: r.breakT[M5_LAST] ?? NO,
+    m5: r.breakT[M5_LAST] != null && r.breakT[5] != null ? r.breakT[M5_LAST] - r.breakT[5] : NO,
+    days: r.breakDay[M5_LAST] ?? 999,
+    runMed: secs.length ? secs[Math.floor(secs.length / 2)] : NO,
+    runMax: secs.length ? secs[secs.length - 1] : NO,
+    record: ds.filter((d) => d.newBest).length / Math.max(1, ds.length),
+    buyDays: ds.filter((d) => d.buys.length > 0).length / Math.max(1, ds.length),
+    tryMax: Math.max(...tries),
+    firstTry: tries.filter((x) => x === 1).length,
+    ipm: itemsPerMin(r, upTo),
+    bossMin: Math.min(...M5_BOSSES.map((k) => r.bossSecs[k] ?? 0)),
+    evoN: evo.length,
+    evoGap: evo.length >= 2 ? median(evo.slice(1).map((d, i) => d - evo[i]), (x) => x) : NO,
+    evoWait: r.evoWait.length ? Math.max(...r.evoWait) : 0,
+  };
+}
+
+export type Stats5 = ReturnType<typeof stats5>;
+
+export function measure5(p: P5, others = true) {
+  apply5(p);
+  const seeds = [1, 2, 3];
+  const all = seeds.map((seed) => stats5(runBot({ press: NORMAL_PRESS, seed, stopAtBoss: M5_LAST, maxDays: 400 })));
+  const out = {} as Record<keyof Stats5, number>;
+  for (const key of Object.keys(all[0]) as (keyof Stats5)[]) out[key] = median(all, (x) => x[key]);
+  const other = (o: Parameters<typeof runBot>[0]) => median(seeds, (seed) => runBot({ ...o, seed, stopAtBoss: M5_LAST, maxDays: 600 }).breakT[M5_LAST] ?? 1e5);
+  return {
+    ...out,
+    toolOnly: others ? other({ press: NORMAL_PRESS, policy: 'toolOnly' }) : 0,
+    cheapest: others ? other({ press: NORMAL_PRESS, policy: 'cheapest' }) : 0,
+    forecast: others ? other({ press: NORMAL_PRESS, policy: 'forecast' }) : 0,
+    idle: others ? other({ press: 0 }) : 0,
+    noEvo: others ? other({ press: NORMAL_PRESS, policy: 'noEvo' }) : 0,
+  };
+}
+
+export type Measure5 = ReturnType<typeof measure5>;
+
+export function loss5(m: Measure5, others = true) {
+  const l = (a: number, b: number) => {
+    const v = Math.log(Math.max(1e-3, Math.min(a, 1e6)) / b);
+    return v * v;
+  };
+  const out = (v: number, lo: number, hi: number) => (v < lo ? l(v, lo) + 0.05 : v > hi ? l(v, hi) + 0.05 : 0);
+  let hard =
+    out(m.seg7, 600, 1200) +
+    out(m.seg8, 600, 1200) +
+    out(m.seg9, 600, 1200) +
+    out(m.seg10, 600, 1200) +
+    out(m.runMed, 30, TARGET4.runMed) +
+    out(m.runMax, 0, TARGET4.runMax) +
+    out(m.record, 0.65, 0.95) +
+    out(m.buyDays, 0.9, 1) +
+    out(m.tryMax, 1, 3) +
+    out(m.firstTry, 0, 2) +
+    out(m.ipm, 15, 45) +
+    out(m.bossMin, 6, 1e9) +
+    out(m.evoGap, 2.5, 5) +
+    out(m.evoWait, 0, 1);
+  const m5 = m.m5;
+  if (others)
+    hard +=
+      out(m.toolOnly / m.total, 1.15, 1e9) + out(m.cheapest / m.total, 0, 1.6) + out(m.forecast / m.total, 0, 1.2) + out(m.idle / m.total, 0, 2) + out(m.noEvo / m.total, 1.3, 1e9);
+  return 20 * hard + l(m.seg7, TARGET4.seg) + l(m.seg8, TARGET4.seg) + l(m.seg9, TARGET4.seg) + l(m.seg10, TARGET4.seg) + l(m5, 4 * TARGET4.seg) + 2 * l(m.record, 0.8) + l(m.runMed, 90) + l(m.evoGap, TARGET4.evoGap);
+}

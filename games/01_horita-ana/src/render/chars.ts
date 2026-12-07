@@ -41,6 +41,12 @@ export function drawHorita(p: Pen, x: number, y: number, o: { tier: number; swin
     p.circle(0, -38, 46, { fill: `rgba(255,226,120,${a})`, stroke: 'none' });
   }
 
+  // 11回目から：マント（マントル温泉の売店で買った。風がなくても すこし ゆれる）
+  if (evo >= 11) {
+    const fl = Math.sin(o.t * 1.8) * 2;
+    p.poly([-14, -46 + bob, 14, -46 + bob, 20 + fl, -6, -20 + fl, -6], { fill: '#b83a3a', lw: 2 });
+  }
+
   // 足
   p.rect(-12, -20, 9, 20, { fill: C.pants }, 2);
   p.rect(3, -20, 9, 20, { fill: C.pants }, 2);
@@ -67,6 +73,11 @@ export function drawHorita(p: Pen, x: number, y: number, o: { tier: number; swin
   if (evo >= 7) {
     // 町内会の腕章
     p.rect(-19, -40 + bob, 8, 6, { fill: '#d9534a', lw: 1.4 }, 1);
+  }
+  if (evo >= 13) {
+    // たすき（地球代表）
+    p.line(-13, -46 + bob, 13, -22 + bob, { stroke: '#ffffff', lw: 5 });
+    p.line(-13, -46 + bob, 13, -22 + bob, { stroke: '#d9534a', lw: 1.4 });
   }
 
   // 腕と道具（右手側）
@@ -134,7 +145,7 @@ export function drawTool(p: Pen, tier: number, x: number, y: number, s: number) 
   c.save();
   c.translate(x, y);
   c.scale(s, s);
-  switch (Math.min(tier, 10)) {
+  switch (Math.min(tier, 13)) {
     case 0: // 素手（軍手）
       p.circle(4, 0, 5.5, { fill: '#f4f1e8', lw: 2 });
       break;
@@ -194,6 +205,23 @@ export function drawTool(p: Pen, tier: number, x: number, y: number, s: number) 
       p.circle(14, 0, 3.5, { fill: '#9be8ff' });
       p.poly([-8, -4, -22, 0, -8, 4], { fill: '#ffb347', stroke: 'none' });
       break;
+    case 11: // マントル用おたま
+      p.rect(-6, -2.5, 36, 5, { fill: '#c9ccd0' }, 2);
+      p.ellipse(42, 0, 11, 9, { fill: '#c9ccd0' });
+      p.ellipse(43, 1, 7, 5, { fill: '#e0602a', stroke: 'none' });
+      break;
+    case 12: // ドリル（地球用）
+      p.rect(-6, -6, 22, 12, { fill: C.blue }, 3);
+      p.poly([16, -10, 58, 0, 16, 10], { fill: '#d8dde2' });
+      for (let i = 0; i < 4; i++) p.line(22 + i * 8, -8 + i * 1.8, 26 + i * 8, 8 - i * 1.8, { lw: 1.4 });
+      break;
+    case 13: // なにか（とがっている）
+      p.rect(-6, -2.5, 20, 5, { fill: '#5a4a6a' }, 2);
+      p.circle(36, 0, 14, { fill: 'rgba(200,170,255,0.35)', stroke: 'none' });
+      p.poly([14, -6, 54, 0, 14, 6], { fill: '#b89ae8' });
+      p.line(20, -2, 44, 0, { stroke: '#ffffff', lw: 1.4 });
+      break;
+    case 10:
     default: // 金のスコップ（結局 スコップ）
       p.rect(-6, -2.5, 34, 5, { fill: '#e2b13c' }, 2);
       p.poly([28, -9, 46, -8, 53, 0, 46, 8, 28, 9], { fill: '#f2c94c' });
@@ -363,6 +391,89 @@ export function drawBoss(p: Pen, k: number, cx: number, y: number, o: { hp: numb
     c.fillStyle = '#e8f2f4';
     c.fillText('Z', sx - 112 - zt * 6, 4 - zt * 24);
     c.globalAlpha = 1;
+  } else if (k === 6) {
+    // 町内会の会議（長い）：長机と 地底人が3人。議題は 削るほど 線で消えていく
+    p.rect(-120, 22, 170, 10, { fill: '#c9b48a', lw: 2.4 }, 2);
+    p.line(-110, 32, -110, 50, { lw: 2.4 });
+    p.line(40, 32, 40, 50, { lw: 2.4 });
+    for (let i = 0; i < 3; i++) {
+      const hx = -92 + i * 50;
+      const nod = o.hit > 0 && i === 1 ? 2 : Math.sin(o.t * 0.8 + i) * 0.8;
+      p.rect(hx - 12, -2, 24, 26, { fill: '#7a6a8a', lw: 2 }, 6);
+      p.circle(hx, -14 + nod, 12, { fill: '#b8a8c8', lw: 2.2 });
+      p.ellipse(hx - 4, -15 + nod, 2.4, 3.2, { fill: INK, stroke: 'none' });
+      p.ellipse(hx + 4, -15 + nod, 2.4, 3.2, { fill: INK, stroke: 'none' });
+      p.rect(hx - 6, 16, 12, 6, { fill: '#ffffff', lw: 1.2 }, 1);
+    }
+    // ホワイトボード（議題）
+    p.rect(64, -46, 72, 66, { fill: '#f6f6f2', lw: 2.4 }, 3);
+    p.line(76, 20, 70, 50, { lw: 2 });
+    p.line(124, 20, 130, 50, { lw: 2 });
+    const done = Math.floor(dmg * 6);
+    for (let i = 0; i < 6; i++) {
+      const ly = -36 + i * 9;
+      p.line(72, ly, 72 + 40 + (i % 3) * 8, ly, { stroke: '#6b8fbf', lw: 1.6 });
+      if (i < done) p.line(70, ly, 74 + 40 + (i % 3) * 8, ly - 1, { stroke: '#d9534a', lw: 1.4 });
+    }
+  } else if (k === 7) {
+    // のぼせ：大きな湯船と、ゆげの壁。削るほど ゆげが うすくなる
+    p.rect(-120, 10, 240, 40, { fill: '#a87a4a', lw: 3 }, 4);
+    for (let i = 0; i < 6; i++) p.line(-120 + i * 48, 10, -120 + i * 48, 50, { stroke: '#8a5f36', lw: 1.6 });
+    p.rect(-114, 4, 228, 10, { fill: '#e0602a', stroke: 'none' }, 3);
+    c.globalAlpha = Math.max(0.15, 0.9 - dmg * 0.75);
+    for (let i = 0; i < 7; i++) {
+      const sx = -110 + i * 36;
+      const sy = -20 - Math.sin(o.t * 0.7 + i * 1.3) * 6;
+      p.circle(sx, sy, 22 + (i % 2) * 6, { fill: '#f4f0ea', stroke: 'none' });
+      p.circle(sx + 14, sy - 22, 16, { fill: '#f4f0ea', stroke: 'none' });
+    }
+    c.globalAlpha = 1;
+    // 立て札
+    p.line(132, -10, 132, 50, { lw: 2.4 });
+    p.rect(112, -34, 42, 26, { fill: '#e8d6a8', lw: 2 }, 2);
+    c.font = '600 11px "Klee One", sans-serif';
+    c.fillStyle = INK;
+    c.textAlign = 'center';
+    c.fillText('のぼせ', 133, -24);
+    c.fillText('注意', 133, -12);
+    c.textAlign = 'left';
+  } else if (k === 8) {
+    // 地球の大家さん：光る核の前で、座布団に正座。お茶を飲みながら話す
+    const g = c.createRadialGradient(0, 30, 10, 0, 30, 150);
+    g.addColorStop(0, 'rgba(255,214,120,0.9)');
+    g.addColorStop(1, 'rgba(255,170,60,0)');
+    c.fillStyle = g;
+    c.fillRect(-150, -120, 300, 180);
+    p.ellipse(-40, 46, 40, 8, { fill: '#7a3a5a', lw: 2.2 });
+    const nod = o.hit > 0 ? 2 : 0;
+    p.ellipse(-40, 28, 30, 20, { fill: '#5a6a7a', lw: 2.4 });
+    p.rect(-62, -10, 44, 36, { fill: '#6a7a8a', lw: 2.4 }, 10);
+    p.circle(-40, -24 + nod, 15, { fill: C.skin, lw: 2.2 });
+    p.ellipse(-40, -36 + nod, 13, 6, { fill: '#e8e8e8', lw: 1.6 }, 0, Math.PI, Math.PI * 2);
+    p.ellipse(-46, -24 + nod, 3, 1.2, { lw: 1.6 }, 0, 0, Math.PI);
+    p.ellipse(-34, -24 + nod, 3, 1.2, { lw: 1.6 }, 0, 0, Math.PI);
+    p.line(-44, -16 + nod, -36, -16 + nod, { lw: 1.6 });
+    // 湯のみ
+    p.rect(-20, 4, 12, 14, { fill: '#7a9a7a', lw: 1.8 }, 2);
+    // ちゃぶ台と 契約書（話が終わると ハンコ）
+    p.ellipse(40, 30, 50, 10, { fill: '#a87a4a', lw: 2.4 });
+    p.line(10, 34, 10, 50, { lw: 2.4 });
+    p.line(70, 34, 70, 50, { lw: 2.4 });
+    p.rect(24, 12, 30, 20, { fill: '#fffaf0', lw: 1.6 }, 1);
+    for (let i = 0; i < 3; i++) p.line(28, 17 + i * 5, 48, 17 + i * 5, { lw: 1 });
+    if (dmg > 0.85) p.circle(48, 27, 4, { stroke: '#d9534a', lw: 1.8 });
+  } else if (k === 9) {
+    // さいごの地面（ブラジル側）：ひびから 向こうの 空の光が もれる。上に サッカーボール
+    p.rect(-140, 4, 280, 46, { fill: '#9a7a4a', lw: 3 }, 6);
+    p.rect(-140, -2, 280, 10, { fill: '#5f9a4a', lw: 2.4 }, 4);
+    const n = Math.floor(dmg * 9);
+    for (let i = 0; i < n; i++) {
+      const x = -120 + ((i * 67) % 240);
+      p.poly([x, 50, x + 6, 36, x - 4, 24, x + 4, 10], { stroke: '#bfe6ff', lw: 3 }, false);
+      p.poly([x, 50, x + 6, 36, x - 4, 24, x + 4, 10], { lw: 1 }, false);
+    }
+    p.circle(60, -14, 11, { fill: '#ffffff', lw: 2 });
+    p.poly([56, -18, 64, -18, 66, -11, 60, -7, 54, -11], { fill: INK, stroke: 'none' });
   } else {
     // 水道局の人と水道管
     p.rect(-110, 22, 220, 22, { fill: '#7f9fbf', lw: 2.6 }, 6);

@@ -2,7 +2,7 @@
 // M3：1日ずつの記録（ふつうのプレイヤー）と、プレイヤー層・買い方ごとのクリア時間
 // M4：縄文・恐竜・地底湖（4〜6枚目の岩盤）の数字と、買い方ごとの6枚目までの時間（M4.1：進化しない人も）
 import { NORMAL_PRESS, PLAYER_PRESS, type Policy, median, runBot } from './bot';
-import { stats, stats4 } from './tune_core';
+import { M5_LAST, stats, stats4, stats5 } from './tune_core';
 
 const f = (x: number | null | undefined, w = 5) => (x == null || !isFinite(x) ? '-'.padStart(w) : x.toFixed(0).padStart(w));
 const mmss = (x: number | null) => (x == null ? '  -  ' : `${Math.floor(x / 60)}:${String(Math.floor(x % 60)).padStart(2, '0')}`);
@@ -49,3 +49,22 @@ for (const [name, o] of [
 }
 const idle = median(seeds, (seed) => runBot({ press: 0, seed, stopAtBoss: 5, maxDays: 300 }).breakT[5] ?? Infinity);
 console.log(`  ${'まったく押さない'.padEnd(10, '　')} ${mmss(idle)}  (${(idle / total).toFixed(2)}倍)`);
+
+console.log('\nM5：10枚目の岩盤（地球の裏側に貫通）まで（ふつうのプレイヤー、3人のまん中。6枚目のあとの日だけ）');
+const m5 = seeds.map((seed) => stats5(runBot({ press: NORMAL_PRESS, seed, stopAtBoss: M5_LAST, maxDays: 400 })));
+const keys5 = Object.keys(m5[0]) as (keyof (typeof m5)[0])[];
+console.log(Object.fromEntries(keys5.map((k) => [k, Number(median(m5, (x) => x[k]).toPrecision(4))])));
+const total5 = median(m5, (x) => x.total);
+console.log('買い方ごとの10枚目までの時間（ふつうの押し方）');
+for (const [name, o] of [
+  ['考えて買う', { policy: 'smart' as Policy }],
+  ['札の予想だけ見る', { policy: 'forecast' as Policy }],
+  ['いちばん安い物から', { policy: 'cheapest' as Policy }],
+  ['道具だけ', { policy: 'toolOnly' as Policy }],
+  ['進化しない', { policy: 'noEvo' as Policy }],
+] as const) {
+  const t = median(seeds, (seed) => runBot({ press: NORMAL_PRESS, seed, stopAtBoss: M5_LAST, maxDays: 600, ...o }).breakT[M5_LAST] ?? Infinity);
+  console.log(`  ${name.padEnd(10, '　')} ${mmss(t)}  (${(t / total5).toFixed(2)}倍)`);
+}
+const idle5 = median(seeds, (seed) => runBot({ press: 0, seed, stopAtBoss: M5_LAST, maxDays: 600 }).breakT[M5_LAST] ?? Infinity);
+console.log(`  ${'まったく押さない'.padEnd(10, '　')} ${mmss(idle5)}  (${(idle5 / total5).toFixed(2)}倍)`);

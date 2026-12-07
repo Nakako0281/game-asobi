@@ -159,7 +159,7 @@ export interface State {
   events: GameEvent[];
 }
 
-export const SAVE_VERSION = 6;
+export const SAVE_VERSION = 7;
 
 export function newState(seed = 12345): State {
   const s: State = {
@@ -225,8 +225,9 @@ export function newState(seed = 12345): State {
 /** 古いセーブを今の形にする。M3（v4）はそのまま引き継ぐ。M1・M2 は図鑑だけ（遊び方が変わったので、強化は最初から）。読めなければ null */
 export function migrate(raw: Record<string, unknown>): State | null {
   if (raw.v === SAVE_VERSION) return raw as unknown as State;
-  if (raw.v === 5) return fromM4(raw as unknown as State);
-  if (raw.v === 4) return fromM4(fromM3(raw as unknown as State));
+  if (raw.v === 6) return fromM41(raw as unknown as State);
+  if (raw.v === 5) return fromM41(fromM4(raw as unknown as State));
+  if (raw.v === 4) return fromM41(fromM4(fromM3(raw as unknown as State)));
   let zukan: Record<string, number> | undefined;
   if (raw.v === 3) zukan = (raw.meta as { zukan?: Record<string, number> } | undefined)?.zukan;
   else if (raw.v === 2) zukan = raw.found as Record<string, number> | undefined;
@@ -268,6 +269,31 @@ function fromM4(s: State): State {
   s.evo = 0;
   s.kakera = 0;
   s.kakeraGot = 0;
+  return s;
+}
+
+/**
+ * M4.1（v6）→ M5。M4 では地底人の町に底がなかったので、10km（町内会の会議）より深い最高記録は 10km にそろえる。
+ * かけらの位置は 10km までは同じ。10km より先で拾ったぶんは、持っているかけらは そのまま、拾った印だけ 10km までに戻す
+ */
+function fromM41(s: State): State {
+  s.v = SAVE_VERSION;
+  const town = BAL.strata[6];
+  if (s.best > town.bottom) {
+    s.best = town.bottom;
+    s.bestBossFrac = 0;
+  }
+  let got = 0;
+  while (kakeraDepth(got) <= s.best) got++;
+  s.kakeraGot = Math.min(s.kakeraGot, got);
+  if (s.phase !== 'rest' && s.depth > town.bottom) {
+    s.phase = 'rest';
+    s.stamina = 0;
+    s.depth = s.best;
+    s.stratum = 0;
+    s.nextItems = [];
+    s.events = [];
+  }
   return s;
 }
 
