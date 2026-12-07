@@ -215,6 +215,8 @@ export interface P4 {
   boss5: number;
   boss6: number;
   bMax: number;
+  /** 進化の値段（最高記録の深さの土代の何m ぶんか） */
+  price: number;
 }
 
 export const RANGE4: Record<keyof P4, [number, number, boolean]> = {
@@ -232,6 +234,7 @@ export const RANGE4: Record<keyof P4, [number, number, boolean]> = {
   boss6: [0.05, 500, true],
   // 水筒の打ち止めは28で決め打ち：M3 の人が第1章クリアまでに買うのが26〜27。これより下げると、最初の30分が変わってしまう
   bMax: [28, 28, false],
+  price: [1, 3000, true],
 };
 
 export const TARGET4 = {
@@ -240,6 +243,7 @@ export const TARGET4 = {
   // その先は「のびつづけない」ことが目標（M3 のクリア後は400秒）。いちばん長い日は、おにぎりを何度も取った日
   runMed: 120,
   runMax: 220,
+  evoGap: 3.5, // 進化の間隔（日）。プレイテスト「3日くらい掘ったら1回」、地層1つで2回くらい
 };
 
 const GAMMA = Math.log(BAL.curve.G[0]) / Math.log(BAL.curve.F[0]);
@@ -254,6 +258,7 @@ export function apply4(p: P4) {
   BAL.strata[4].bossMeters = p.boss5;
   BAL.strata[5].bossMeters = p.boss6;
   BAL.bottle.maxLv = Math.round(p.bMax);
+  BAL.evo.priceMeters = p.price;
 }
 
 /** 6枚目の岩盤まで遊んだ1人ぶんの数字（M4）。届かなかったら大きな値 */
@@ -280,6 +285,10 @@ export function stats4(r: BotReport) {
     ipm: itemsPerMin(r, upTo),
     // 新しい岩盤の手ごたえ：はじめて割った日に、岩盤の前で過ごした秒数のうち いちばん短いもの（一瞬で割れると岩盤だと気づかない）
     bossMin: Math.min(...[3, 4, 5].map((k) => r.bossSecs[k] ?? 0)),
+    // 進化（M4.1）：6枚目までの回数、間隔（日）のまん中、かけらがそろってから待った晩のいちばん長い数
+    evoN: r.evoDays.filter((d) => d <= upTo).length,
+    evoGap: r.evoDays.length >= 2 ? median(r.evoDays.slice(1).map((d, i) => d - r.evoDays[i]), (x) => x) : NO,
+    evoWait: r.evoWait.length ? Math.max(...r.evoWait) : 0,
     gardenShare: ds.reduce((a, d) => a + d.garden, 0) / Math.max(1, ds.reduce((a, d) => a + d.garden + d.earned, 0)),
   };
 }
@@ -299,6 +308,7 @@ export function measure4(p: P4, others = true) {
     cheapest: others ? other({ press: NORMAL_PRESS, policy: 'cheapest' }) : 0,
     forecast: others ? other({ press: NORMAL_PRESS, policy: 'forecast' }) : 0,
     idle: others ? other({ press: 0 }) : 0,
+    noEvo: others ? other({ press: NORMAL_PRESS, policy: 'noEvo' }) : 0,
   };
 }
 
@@ -321,9 +331,11 @@ export function loss4(m: Measure4, others = true) {
     out(m.tryMax, 1, 3) +
     out(m.firstTry, 0, 2) +
     out(m.ipm, 15, 45) +
-    out(m.bossMin, 6, 1e9);
+    out(m.bossMin, 6, 1e9) +
+    out(m.evoGap, 2.5, 5) +
+    out(m.evoWait, 0, 1);
   if (others)
     hard +=
-      out(m.toolOnly / m.total, 1.15, 1e9) + out(m.cheapest / m.total, 0, 1.6) + out(m.forecast / m.total, 0, 1.2) + out(m.idle / m.total, 0, 2);
-  return 20 * hard + l(m.seg4, TARGET4.seg) + l(m.seg5, TARGET4.seg) + l(m.seg6, TARGET4.seg) + 2 * l(m.record, 0.8) + l(m.runMed, 90);
+      out(m.toolOnly / m.total, 1.15, 1e9) + out(m.cheapest / m.total, 0, 1.6) + out(m.forecast / m.total, 0, 1.2) + out(m.idle / m.total, 0, 2) + out(m.noEvo / m.total, 1.3, 1e9);
+  return 20 * hard + l(m.seg4, TARGET4.seg) + l(m.seg5, TARGET4.seg) + l(m.seg6, TARGET4.seg) + 2 * l(m.record, 0.8) + l(m.runMed, 90) + l(m.evoGap, TARGET4.evoGap);
 }

@@ -26,6 +26,8 @@ export interface NewsCtx {
   /** 図鑑の種類 */
   zukan: number;
   zukanTotal: number;
+  /** 堀田さんの進化の回数（M4.1） */
+  evo?: number;
 }
 
 export interface News {
@@ -130,4 +132,14 @@ export const NEWS: News[] = [
   { text: '堀田さんちの穴から 湯けむり', when: (c) => has('onsen')(c) && c.garden.onsen === 0 },
   { text: '堀田さんちから 黒い水。洗濯物は 室内に', when: (c) => has('oil')(c) && c.garden.oil === 0 },
   { text: '堀田さんの家、また 増築。役所は 静観', when: (c) => FACILITY_IDS.filter((id) => c.garden[id] > 0).length >= 2 },
+  // ---- M4.1：堀田さんの進化
+  { text: '縄文の層で 光るかけら。町内会「光っているだけ」', when: (c) => c.best >= 265 && (c.evo ?? 0) === 0 },
+  { text: '堀田さん、はちまき姿で 目撃される', when: (c) => (c.evo ?? 0) === 1, w: 2 },
+  { text: '堀田さん、作業着を 新調。ポケットが 多い', when: (c) => (c.evo ?? 0) === 2, w: 2 },
+  { text: '堀田さん、ヘルメット着用。町内会「安全第一」', when: (c) => (c.evo ?? 0) >= 3 },
+  { text: '夜の穴から 明かり。堀田さんの ヘッドライト', when: (c) => (c.evo ?? 0) >= 4 },
+  { text: '堀田さん、ちょっと光っている。電気代は かからない', when: (c) => (c.evo ?? 0) >= 6, w: 2 },
+  { text: '町内会、堀田さんを 公認。理由は 不明', when: (c) => (c.evo ?? 0) >= 7 },
+  { text: '地底のテレビで 堀田さん特集。本人は 見ていない', when: (c) => (c.evo ?? 0) >= 8 },
+  { text: '堀田さん（67）、進化について「特に ない」', when: (c) => (c.evo ?? 0) >= 2 },
 ];

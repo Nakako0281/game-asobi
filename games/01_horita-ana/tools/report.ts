@@ -1,6 +1,6 @@
 // バランスの確認レポート: npm run bot
 // M3：1日ずつの記録（ふつうのプレイヤー）と、プレイヤー層・買い方ごとのクリア時間
-// M4：縄文・恐竜・地底湖（4〜6枚目の岩盤）の数字と、買い方ごとの6枚目までの時間
+// M4：縄文・恐竜・地底湖（4〜6枚目の岩盤）の数字と、買い方ごとの6枚目までの時間（M4.1：進化しない人も）
 import { NORMAL_PRESS, PLAYER_PRESS, type Policy, median, runBot } from './bot';
 import { stats, stats4 } from './tune_core';
 
@@ -42,6 +42,7 @@ for (const [name, o] of [
   ['いちばん安い物から', { policy: 'cheapest' as Policy }],
   ['道具だけ', { policy: 'toolOnly' as Policy }],
   ['体力から', { policy: 'bottleFirst' as Policy }],
+  ['進化しない', { policy: 'noEvo' as Policy }],
 ] as const) {
   const t = median(seeds, (seed) => runBot({ press: NORMAL_PRESS, seed, stopAtBoss: 5, maxDays: 300, ...o }).breakT[5] ?? Infinity);
   console.log(`  ${name.padEnd(10, '　')} ${mmss(t)}  (${(t / total).toFixed(2)}倍)`);

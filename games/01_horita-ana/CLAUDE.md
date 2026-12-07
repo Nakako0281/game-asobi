@@ -13,7 +13,7 @@
 - src/game.ts : 画面・入力・演出 / src/render/ : コードで描く絵 / src/audio.ts : 合成音
 - src/promo.ts, promo.html, tools/images.cjs : 宣伝用の画像（Xのカード画像・アイコン）。npm run images で ../../site/assets/horita/ に書き出す
 - src/data/ : 地層・出土品・セリフ・1日の流れ・回覧板の記事（news.ts）（テキスト）
-- tools/bot.ts : 自動プレイBot / tests/fun.test.ts : 面白さの回帰テスト（第1章） / tests/m4.test.ts : M4（4〜6枚目の岩盤、札の予想、回覧板、セーブの引きつぎ）
+- tools/bot.ts : 自動プレイBot / tests/fun.test.ts : 面白さの回帰テスト（第1章） / tests/m4.test.ts : M4（4〜6枚目の岩盤、札の予想、回覧板、セーブの引きつぎ） / tests/evo.test.ts : M4.1（堀田さんの進化）
 - tools/tune.ts, tune_core.ts, probe.ts : バランスの探索（目標とテストの範囲は tune_core.ts。岩盤の耐久もここで探す）
 - tools/tune_m4.ts : M4 の地層（縄文・恐竜・地底湖）だけの探索。第1章の地層は動かさない
 

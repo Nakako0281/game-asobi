@@ -1,7 +1,7 @@
 // 自動プレイBot。ゲーム本体と同じ logic.ts と balance.ts を動かして、体験のタイミングを測る
 // M3：1日ずつ「掘る（体力が尽きるまで）→ 縁側で買う → 次の日」をくり返す
 import { BAL, CHAPTER_BOSSES, FACILITY_IDS, type FacilityId, type UpgradeKind, UPGRADE_KINDS, bottleSecs, facilityIncome, pochiDps, stratumSpan, toolPower } from '../src/balance';
-import { type DayResult, type Forecast, type State, build, buy, canBuild, canBuy, collectShiny, costOf, digSpeed, drain, facilityCostOf, isUnlocked, newState, predictDay, press, startDay, step } from '../src/logic';
+import { type DayResult, type Forecast, type State, build, buy, canBuild, canBuy, collectShiny, costOf, evolve, digSpeed, drain, facilityCostOf, isUnlocked, newState, predictDay, press, startDay, step } from '../src/logic';
 
 /**
  * 縁側での買い方
@@ -12,8 +12,9 @@ import { type DayResult, type Forecast, type State, build, buy, canBuild, canBuy
  * - bottleFirst: 体力から買う（M3 のプレイテスト①でつらかった買い方）
  * - forecast: 札に出ている「あした 約○m」だけを見て、1円あたりいちばん深くなる札を買う（M4：札の情報だけで選べるか）
  */
-export type Policy = 'smart' | 'cheapest' | 'holeOnly' | 'toolOnly' | 'bottleFirst' | 'forecast';
-export type Purchase = UpgradeKind | FacilityId;
+// noEvo：考えて買うが、堀田さんの進化だけはしない人（M4.1。進化に意味があるかを測る）
+export type Policy = 'smart' | 'cheapest' | 'holeOnly' | 'toolOnly' | 'bottleFirst' | 'forecast' | 'noEvo';
+export type Purchase = UpgradeKind | FacilityId | 'evo';
 /** smart が庭に投資する条件：この晩数以内に元が取れる */
 export const PAYBACK_NIGHTS = 4;
 
@@ -57,6 +58,10 @@ export interface BotReport {
   breakT: number[];
   /** はじめて割った日に、岩盤の前に着いてから割るまでの秒数（登場の演出を含む） */
   bossSecs: number[];
+  /** 進化した日（M4.1） */
+  evoDays: number[];
+  /** かけらがそろってから進化するまで待った晩の数（0 = その晩に進化できた） */
+  evoWait: number[];
   pochiDay: number | null;
   /** 大物 id を掘り当てた日 */
   foundDay: Partial<Record<FacilityId, number>>;
@@ -102,10 +107,12 @@ export function payback(s: State, id: FacilityId): number {
 /** 縁側で買う。買ったものを返す */
 export function shop(s: State, policy: Policy, pressFrac: number): Purchase[] {
   const out: Purchase[] = [];
+  // 進化は掘る力が2倍なので、できる晩は まず進化（どの買い方の人も。noEvo だけはしない）
+  if (policy !== 'noEvo') while (evolve(s)) out.push('evo');
   for (let n = 0; n < 300; n++) {
     let pick: Purchase | undefined;
     const hole = UPGRADE_KINDS.filter((k) => canBuy(s, k) && (policy !== 'toolOnly' || k === 'tool'));
-    const yard = FACILITY_IDS.filter((id) => canBuild(s, id) && (policy === 'smart' || policy === 'cheapest' || policy === 'forecast'));
+    const yard = FACILITY_IDS.filter((id) => canBuild(s, id) && (policy === 'smart' || policy === 'noEvo' || policy === 'cheapest' || policy === 'forecast'));
     if (policy === 'cheapest') {
       const all: { p: Purchase; c: number }[] = [...hole.map((k) => ({ p: k as Purchase, c: costOf(s, k) })), ...yard.map((id) => ({ p: id as Purchase, c: facilityCostOf(s, id) }))];
       pick = all.sort((a, b) => a.c - b.c)[0]?.p;
@@ -149,7 +156,8 @@ export function runBot(o: BotOptions): BotReport {
   const policy = o.policy ?? 'smart';
   const maxDays = o.maxDays ?? 80;
   const s = newState(o.seed ?? 1);
-  const rep: BotReport = { days: [], reachDay: [], breakDay: [], clearDay: null, clearT: null, breakT: [], bossSecs: [], pochiDay: null, foundDay: {}, final: s };
+  const rep: BotReport = { days: [], reachDay: [], breakDay: [], clearDay: null, clearT: null, breakT: [], bossSecs: [], evoDays: [], evoWait: [], pochiDay: null, foundDay: {}, final: s };
+  let readySince: number | null = null;
   // Bot 自身の乱数（テストの結果が毎回同じになるように）
   let bseed = (o.seed ?? 1) * 9301 + 49297;
   const brand = () => (bseed = (bseed * 233280 + 49297) % 2147483647) / 2147483647;
@@ -195,7 +203,13 @@ export function runBot(o: BotOptions): BotReport {
     }
     const today = rep.days[rep.days.length - 1];
     today.shinies = shinies;
+    if (readySince == null && s.kakera >= BAL.evo.need) readySince = s.day;
     today.buys = shop(s, policy, o.press);
+    if (today.buys.includes('evo')) {
+      rep.evoDays.push(s.day);
+      if (readySince != null) rep.evoWait.push(s.day - readySince);
+      readySince = s.kakera >= BAL.evo.need ? s.day : null;
+    }
     pred = predictDay(s);
     drain(s);
     playT += SHOP_SECS;

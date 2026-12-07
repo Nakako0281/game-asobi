@@ -3,7 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import { BAL, FACILITY_IDS, bottleSecs, facilityCost, upgradeCost } from '../src/balance';
 import { NEWS, newsCtx } from '../src/data/news';
-import { migrate, newState } from '../src/logic';
+import { SAVE_VERSION, migrate, newState } from '../src/logic';
 import { NORMAL_PRESS, median, runBot } from '../tools/bot';
 import { TARGET4, stats, stats4 } from '../tools/tune_core';
 
@@ -120,7 +120,7 @@ describe('M4：M3 のセーブを引きつぐ', () => {
     Object.assign(old, { v: 4, money: 123456, toolLv: 150, best: 2300, broken: 3, zukan: { doki: 3 }, nextItems: [1, 2, 3], phase: 'dig', depth: 2100, stratum: 3 });
     delete old.todaySwings;
     const s = migrate(JSON.parse(JSON.stringify(old)))!;
-    expect(s.v).toBe(5);
+    expect(s.v).toBe(SAVE_VERSION);
     expect(s.money).toBe(123456);
     expect(s.toolLv).toBe(150);
     expect(s.zukan.doki).toBe(3);

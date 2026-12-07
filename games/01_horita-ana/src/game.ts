@@ -2,10 +2,10 @@
 // M3：1日 = 1回の挑戦。掘る（体力が尽きるまで）→ 引き上げられる → 縁側で強化 → 次の日
 // M4：地層を7つに。画面は地層ごとの縮尺で描く（vDepth）。ポチは強いほど速く動く。回覧板は日付と進み具合で選ぶ。
 //     縁側の札は「あした 約○m」。庭の稼ぎは夜に設備から飛んでくる。光る何かは地面に埋まっている
-import { BAL, CHAPTER_BOSSES, FACILITY_IDS, type FacilityId, type UpgradeKind, UPGRADE_KINDS, bottleSecs, bottleTier, facilityDepth, facilityIncome, facilityTier, pochiDps, pochiTier, stratumSpan, toolPower, toolTier } from './balance';
+import { BAL, CHAPTER_BOSSES, FACILITY_IDS, type FacilityId, type UpgradeKind, UPGRADE_KINDS, bottleSecs, bottleTier, facilityDepth, facilityIncome, facilityTier, kakeraDepth, pochiDps, pochiTier, stratumSpan, toolPower, toolTier } from './balance';
 import { Sfx } from './audio';
 import { POCHI_NAMES, RARITY_COLORS, RARITY_NAMES, STRATA, TOOL_NAMES } from './data/strata';
-import { POCHI_TIER_LINES, SATO, TIER_LINES, TOSHIKO } from './data/lines';
+import { POCHI_TIER_LINES, SATO, TIER_LINES, TOSHIKO, evoLine, evoName, kakeraName } from './data/lines';
 import { BOTTLE_NAMES, DAY, SUMMER_LAST_DAY, UPGRADE_LABEL, dateOf } from './data/day';
 import { NEWS, newsCtx } from './data/news';
 import { FACILITY_INFO, HOUSE_LINES } from './data/garden';
@@ -35,6 +35,10 @@ import {
   startDay,
   step,
   zukanCount,
+  gardenIncome,
+  canEvolve,
+  evoCostOf,
+  evolve,
 } from './logic';
 import { C, drawBoss, drawBottle, drawHorita, drawPochi, drawSato, drawTool, drawToshiko } from './render/chars';
 import { FACILITY_X, drawGarden } from './render/garden';
@@ -151,7 +155,7 @@ export class Game {
   private menu = false;
   private confirmReset = 0;
   private saveT = 0;
-  private cardFlash: Partial<Record<UpgradeKind | FacilityId, number>> = {};
+  private cardFlash: Partial<Record<UpgradeKind | FacilityId | 'evo', number>> = {};
   // 縁側の演出
   private shopPops: Popup[] = [];
   private uiParticles: Particle[] = [];
@@ -178,7 +182,7 @@ export class Game {
   private clearK = 2;
   /** 縁側の札の「あした 約○m」（買うたびに計算しなおす） */
   private fcKey = '';
-  private fc: Record<'now' | UpgradeKind, Forecast> | null = null;
+  private fc: Record<'now' | UpgradeKind | 'evo', Forecast> | null = null;
   /** 夜、庭の設備からお金が入る演出（縁側が出てからの時間） */
   private night: { t: number; total: number; per: { id: FacilityId; v: number; done: boolean }[] } | null = null;
   /** ポチの土ぼこりのタイマー */
@@ -405,7 +409,7 @@ export class Game {
       this.heroSay.life -= dt;
       if (this.heroSay.life <= 0) this.heroSay = null;
     }
-    for (const k of Object.keys(this.cardFlash) as (UpgradeKind | FacilityId)[]) this.cardFlash[k] = Math.max(0, this.cardFlash[k]! - dt);
+    for (const k of Object.keys(this.cardFlash) as (UpgradeKind | FacilityId | 'evo')[]) this.cardFlash[k] = Math.max(0, this.cardFlash[k]! - dt);
     for (const k of Object.keys(this.buildBump) as FacilityId[]) this.buildBump[k] = Math.max(0, this.buildBump[k]! - dt * 1.5);
     for (const list of [this.uiParticles, this.shopParticles])
       for (const q of list) {
@@ -623,6 +627,30 @@ export class Game {
           this.particles.push({ x: L.heroX + rnd(-80, 80), y: L.heroY + rnd(0, 20), vx: rnd(-260, 260), vy: rnd(-480, -150), life: rnd(0.8, 1.4), max: 1.4, col: pick([AMBER, '#fff3b0', '#ffffff', '#b48ad8', e.id === 'oil' ? '#2a2a2a' : e.id === 'onsen' || e.id === 'well' ? '#9fd8f0' : '#c9a27a']), r: rnd(2, 6) });
         break;
       }
+      case 'kakera': {
+        // 光るかけら：大物ほどではないが、はっきりした見せ場（地層ごとに決まった深さ。見えているので「あそこまで」と掘れる）
+        const need = BAL.evo.need;
+        this.sfx.sparkle();
+        this.sfx.item(3);
+        this.flash = Math.max(this.flash, 0.25);
+        this.banners.unshift({ title: `${kakeraName(e.k)}を 見つけた！`, sub: e.n >= need ? `光るかけら ${e.n}/${need}　縁側で 進化できる` : `光るかけら ${e.n}/${need}`, col: '#3a9ab0' });
+        this.heroSay = { text: '……光ってる', life: 2 };
+        for (let i = 0; i < 30; i++)
+          this.particles.push({ x: L.heroX + rnd(-40, 40), y: L.heroY + rnd(0, 20), vx: rnd(-200, 200), vy: rnd(-380, -100), life: rnd(0.6, 1.1), max: 1.1, col: pick(['#9fe8f0', '#ffffff', '#fff3b0']), r: rnd(2, 4) });
+        break;
+      }
+      case 'evo': {
+        // 堀田さんの進化：縁側でいちばん大きな見せ場。本人は真顔のまま
+        this.sfx.discover();
+        this.flash = 0.6;
+        this.gardenShake = 0.8;
+        this.cardFlash.evo = 1.2;
+        this.shopLine = evoLine(e.evo);
+        this.banners.unshift({ title: '堀田さん、進化した！', sub: `${evoName(e.evo)}　掘る力 ×${BAL.evo.mult}`, col: '#c0563a' });
+        for (let i = 0; i < 70; i++)
+          this.shopParticles.push({ x: 220 + rnd(-30, 30), y: rnd(80, 160), vx: rnd(-260, 260), vy: rnd(-320, -60), life: rnd(0.8, 1.4), max: 1.4, col: pick([AMBER, '#fff3b0', '#ffffff', '#9fe8f0']), r: rnd(2, 5) });
+        break;
+      }
       case 'build': {
         const info = FACILITY_INFO[e.id];
         this.sfx.build();
@@ -741,7 +769,7 @@ export class Game {
   private nextNews() {
     const s = this.s;
     const z = zukanCount(s.zukan);
-    const ctx = newsCtx({ day: s.day, broken: s.broken, best: s.best, pochiLv: s.pochiLv, found: s.found, garden: s.garden, zukan: z.found, zukanTotal: z.total });
+    const ctx = newsCtx({ day: s.day, broken: s.broken, best: s.best, pochiLv: s.pochiLv, found: s.found, garden: s.garden, zukan: z.found, zukanTotal: z.total, evo: s.evo });
     const ok = NEWS.filter((n) => n.when(ctx) && !this.recentNews.includes(n.text));
     const pool = ok.length ? ok : NEWS.filter((n) => n.when(ctx));
     let r = Math.random() * pool.reduce((a, n) => a + (n.w ?? 1), 0);
@@ -1050,6 +1078,20 @@ export class Game {
       this.text('！？', 199, fy + 1, 16, '#fff3b0', 'center');
     }
 
+    // 光るかけら（M4.1）：決まった深さに埋まっていて、近づくと壁の中で光って見える（次が見たい）
+    if (s.phase !== 'rest') {
+      for (let i = s.kakeraGot; i < s.kakeraGot + 3; i++) {
+        const ky = yOf(kakeraDepth(i));
+        if (ky > bot + 40) break;
+        if (ky < L.heroY + 4) continue;
+        const kx = 176 + hash(i * 31 + 5) * 46;
+        const pulse = 0.5 + 0.5 * Math.sin(this.time * 2.5 + i);
+        p.circle(kx, ky, 22 + pulse * 5, { fill: `rgba(150,235,245,${0.2 + pulse * 0.15})`, stroke: 'none' });
+        p.poly([kx, ky - 13, kx + 8, ky - 2, kx + 3, ky + 11, kx - 6, ky + 9, kx - 8, ky - 3], { fill: '#9fe8f0', lw: 2.2 });
+        p.line(kx - 2, ky - 8, kx + 2, ky + 4, { stroke: '#ffffff', lw: 1.6 });
+      }
+    }
+
     // 地中に埋まっている「何か」（掘り進むと近づいてくる）。M4：先の10個まで見える。中身は わからないが、格（めずらしさ）は光り方でわかる
     // 「下にもっといい物がある」と見えると、そこまで掘りたくなる（ゴール勾配：Kivetz et al. 2006、ツァイガルニク効果）
     if (s.phase === 'dig') {
@@ -1075,6 +1117,19 @@ export class Game {
       }
     }
 
+    if (s.phase !== 'rest') {
+      // まだ画面の下にあるときは、下のはしに「あと○m」（近づいてくるのが見える：ゴール勾配）
+      const nd = kakeraDepth(s.kakeraGot);
+      const gapV = vDepth(nd) - vNow;
+      if (yOf(nd) > L.sceneB - 10 && gapV < 40 && s.depth >= BAL.strata[BAL.evo.fromStratum].top) {
+        const label = `↓ 光るかけら あと ${smallMeters(nd - s.depth)}`;
+        const lw = this.measure(label, 11) + 16;
+        const ly = L.sceneB - 16;
+        p.rect(W / 2 - lw / 2, ly - 10, lw, 20, { fill: 'rgba(30,60,70,0.75)', stroke: '#9fe8f0', lw: 1.6 }, 9);
+        this.text(label, W / 2, ly + 1, 11, '#dff8fb', 'center');
+      }
+    }
+
     // ボス
     const atBoss = s.phase === 'boss' || s.phase === 'bossIntro' || (s.phase === 'rest' && s.last?.bossK === s.stratum && s.depth === BAL.strata[s.stratum].bottom);
     if (atBoss && STRATA[s.stratum].boss) {
@@ -1096,8 +1151,8 @@ export class Game {
       const ropeEnd = Math.min(L.heroY - 70, L.sceneY + t * 400);
       const lift = Math.max(0, t - 0.9) * 260;
       p.line(L.heroX + 4, L.sceneY - 10, L.heroX + 4, Math.min(ropeEnd, L.heroY - 70 - lift), { stroke: '#d8b98a', lw: 3 });
-      drawHorita(p, L.heroX, L.heroY - lift, { tier: toolTier(s.toolLv), swing: 0, t: this.time, squash: lift > 0 ? 0 : 0.8 });
-    } else drawHorita(p, L.heroX, L.heroY, { tier: toolTier(s.toolLv), swing: this.swing, t: this.time, squash: this.squash });
+      drawHorita(p, L.heroX, L.heroY - lift, { tier: toolTier(s.toolLv), swing: 0, t: this.time, squash: lift > 0 ? 0 : 0.8, evo: s.evo });
+    } else drawHorita(p, L.heroX, L.heroY, { tier: toolTier(s.toolLv), swing: this.swing, t: this.time, squash: this.squash, evo: s.evo });
 
     // 土ぼこり
     for (const q of this.particles) {
@@ -1470,7 +1525,7 @@ export class Game {
     c.scale(sc, sc);
     c.translate(0, -gy);
     drawGarden(p, gy, { house: houseStage(s), garden: s.garden, t: this.time, bump: this.buildBump });
-    drawHorita(p, 220, gy, { tier: toolTier(s.toolLv), swing: 0, t: this.time, squash: 0 });
+    drawHorita(p, 220, gy, { tier: toolTier(s.toolLv), swing: 0, t: this.time, squash: 0, evo: s.evo });
     if (s.pochiLv > 0) drawPochi(p, 262, gy, { t: this.time, digging: false, tier: pochiTier(s.pochiLv) });
     c.restore();
     this.nightPay(sc, gy);
@@ -1545,10 +1600,15 @@ export class Game {
 
     // ---- 穴の強化（今すぐ深く）
     const bottomH = 70;
-    const yard = this.yardCards();
+    // 庭の設備が ぜんぶ打ち止めなら、札は1行にまとめる（押せない札を並べない）
+    const yardFull = FACILITY_IDS.every((id) => s.garden[id] >= BAL.garden.maxLv);
+    const yard = yardFull ? [] : this.yardCards();
     const yardRows = Math.ceil(yard.length / 2);
-    const yardH = yardRows * 62 + (yardRows - 1) * 8;
-    const avail = H - bottomH - y - 18 - 18 - yardH - 16;
+    const yardH = yardFull ? 0 : yardRows * 62 + (yardRows - 1) * 8;
+    // 堀田さんの進化（M4.1）：第1章のあとから
+    const evoOn = s.cleared || s.kakeraGot > 0 || s.evo > 0;
+    const evoH = evoOn ? 58 : 0;
+    const avail = H - bottomH - y - 18 - 18 - yardH - 16 - evoH;
     const ch = Math.max(104, Math.min(132, avail));
     this.text('穴の強化', 16, y + 8, 12, '#8a6a4a');
     y += 18;
@@ -1556,9 +1616,14 @@ export class Game {
     const cw = (W - 32 - gap * 2) / 3;
     UPGRADE_KINDS.forEach((k, i) => this.drawUpgradeCard(k, 16 + i * (cw + gap), y, cw, ch));
     y += ch + 10;
+    if (evoOn) {
+      this.drawEvoCard(16, y, W - 32, 50);
+      y += evoH;
+    }
 
     // ---- 庭の設備（毎晩お金が入る）
-    if (yard.length) {
+    if (yardFull) this.text(`庭の設備：ぜんぶ いっぱい（毎晩 +${yen(gardenIncome(s))}）`, 16, y + 8, 12, '#8a6a4a');
+    else if (yard.length) {
       this.text('庭の設備（毎晩 お金が入る）', 16, y + 8, 12, '#8a6a4a');
       y += 18;
       const fw = (W - 32 - gap) / 2;
@@ -1603,14 +1668,75 @@ export class Game {
   }
 
   /** 縁側の札の予想（強化のレベルが変わったときだけ計算しなおす） */
-  private forecasts(): Record<'now' | UpgradeKind, Forecast> {
+  private forecasts(): Record<'now' | UpgradeKind | 'evo', Forecast> {
     const s = this.s;
-    const key = `${s.toolLv},${s.bottleLv},${s.pochiLv},${s.day}`;
+    const key = `${s.toolLv},${s.bottleLv},${s.pochiLv},${s.day},${s.evo}`;
     if (!this.fc || key !== this.fcKey) {
       this.fcKey = key;
-      this.fc = { now: predictDay(s), tool: predictDay(s, 'tool'), bottle: predictDay(s, 'bottle'), pochi: predictDay(s, 'pochi') };
+      this.fc = { now: predictDay(s), tool: predictDay(s, 'tool'), bottle: predictDay(s, 'bottle'), pochi: predictDay(s, 'pochi'), evo: predictDay(s, 'evo') };
     }
     return this.fc;
+  }
+
+  /** 堀田さんの進化の札（M4.1）：光るかけら need 個 ＋ お金で、掘る力 ×mult */
+  private drawEvoCard(x: number, y: number, w: number, h: number) {
+    const s = this.s;
+    const p = this.pen;
+    const c = this.ctx;
+    const need = BAL.evo.need;
+    const ready = s.kakera >= need;
+    const can = canEvolve(s);
+    const flash = this.cardFlash.evo ?? 0;
+    p.rect(x + 2, y + 3, w, h, { fill: 'rgba(59,42,32,0.2)', stroke: 'none' }, 10);
+    p.rect(x, y, w, h, { fill: flash > 0.5 && Math.sin(this.time * 20) > 0 ? '#fff1c4' : ready ? '#eefaff' : '#fffaf0', lw: 2.2 }, 10);
+    // かけら（そろったぶんは光る）
+    for (let i = 0; i < need; i++) {
+      const kx = x + 18 + i * 20;
+      const ky = y + h / 2;
+      const on = i < s.kakera;
+      if (on && ready) p.circle(kx, ky, 11 + Math.sin(this.time * 3 + i) * 1.5, { fill: 'rgba(150,235,245,0.45)', stroke: 'none' });
+      p.poly([kx, ky - 10, kx + 6, ky - 2, kx + 2, ky + 9, kx - 5, ky + 7, kx - 6, ky - 2], { fill: on ? '#9fe8f0' : '#ece3d2', lw: 1.8 });
+    }
+    if (s.kakera > need) this.text(`+${s.kakera - need}`, x + 18 + need * 20 - 6, y + h / 2, 11, '#3a9ab0');
+    const tx = x + 18 + need * 20 + 6;
+    const bw = 124;
+    const maxT = x + w - bw - 12 - tx;
+    const title = `進化：${evoName(s.evo + 1)}`;
+    this.text(title, tx, y + 16, this.fitSize(title, 12.5, maxT), INK);
+    let sub = `光るかけら ${Math.min(s.kakera, need)}/${need}　掘る力 ×${BAL.evo.mult}`;
+    if (ready) sub = `あした ${fmtForecast(this.forecasts().evo)}`;
+    this.text(sub, tx, y + 35, this.fitSize(sub, 11, maxT), ready ? '#c0563a' : '#8a6a4a');
+    // ボタン（かけらがそろうまでは、次のかけらの深さ）
+    const bx = x + w - bw - 8;
+    const by = y + 9 - (can ? Math.abs(Math.sin(this.time * 6)) * 1.5 : 0);
+    const bh = h - 18;
+    if (ready) {
+      const cost = evoCostOf(s);
+      p.rect(bx, by, bw, bh, { fill: can ? AMBER : '#ece3d2', lw: 2 }, 8);
+      if (!can) {
+        const fr = Math.min(1, s.money / cost);
+        if (fr > 0.02) p.rect(bx, by, bw * fr, bh, { fill: '#f7dca0', stroke: 'none' }, 8);
+        p.rect(bx, by, bw, bh, { lw: 2 }, 8);
+      }
+      const label = `進化 ${yen(cost)}`;
+      this.text(label, bx + bw / 2, by + bh / 2 + 1, this.fitSize(label, 12, bw - 10), can ? INK : '#8a7a6a', 'center');
+      this.btns.push({ x, y, w, h, fn: () => this.tryEvolve(bx + bw / 2, y + 10) });
+    } else {
+      const label = `つぎ ${meters(kakeraDepth(s.kakeraGot))}`;
+      this.text(label, bx + bw / 2, by + bh / 2 + 1, this.fitSize(label, 11, bw - 10), '#8a7a6a', 'center');
+    }
+    c.globalAlpha = 1;
+  }
+
+  private tryEvolve(x: number, y: number) {
+    if (!evolve(this.s)) {
+      this.cardFlash.evo = 0.3;
+      this.sfx.blip();
+      return;
+    }
+    this.shopPop(`掘る力 ×${BAL.evo.mult}`, x, y, '#c0563a');
+    this.burstAt(x, y, 30);
+    this.saveNow();
   }
 
   /** 縁側に出す設備の札：掘り当てたもの全部と、次に眠っている1つ（「？」） */
@@ -1669,7 +1795,7 @@ export class Game {
     const btnTop = y + h - bh - 6;
     // 札の高さは画面で変わる（104〜132）。低い画面では説明の行を省いて、「あした」を優先する
     const showHint = btnTop - (y + 72) >= 14;
-    if (showHint) this.text(hint, ix, y + 66, 9.5, '#8a6a4a', 'center');
+    if (showHint) this.text(hint, ix, y + 66, this.fitSize(hint, 9.5, w - 6), '#8a6a4a', 'center');
     const midY = ((showHint ? y + 72 : y + 59) + btnTop) / 2;
     // あした どこまで掘れそうか（比べられる単位で見せる：M3 のプレイテスト①）。札の幅に収まる大きさで1行に
     const fc = this.forecasts();

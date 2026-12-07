@@ -24,7 +24,8 @@ export const C = {
 };
 
 /** 堀田さん。(x, y) は足元。swing: 1=振りおろした瞬間 → 0=構え */
-export function drawHorita(p: Pen, x: number, y: number, o: { tier: number; swing: number; t: number; squash: number }) {
+/** 堀田さん。evo は進化の回数（M4.1）：はちまき → 作業着 → ヘルメット → ヘッドライト → 長ぐつ → 光る → 腕章。顔はいつも真顔 */
+export function drawHorita(p: Pen, x: number, y: number, o: { tier: number; swing: number; t: number; squash: number; evo?: number }) {
   const c = p.ctx;
   c.save();
   c.translate(x, y);
@@ -32,17 +33,41 @@ export function drawHorita(p: Pen, x: number, y: number, o: { tier: number; swin
   const sq = 1 - o.squash * 0.08;
   c.scale(1 + o.squash * 0.06, sq);
   const bob = Math.sin(o.t * 2.2) * 0.8;
+  const evo = o.evo ?? 0;
+
+  // 6回目から：うっすら光る（ゆっくり明るさが変わるだけ。点滅はしない）
+  if (evo >= 6) {
+    const a = 0.16 + 0.06 * Math.sin(o.t * 1.6) + Math.min(0.12, (evo - 6) * 0.03);
+    p.circle(0, -38, 46, { fill: `rgba(255,226,120,${a})`, stroke: 'none' });
+  }
 
   // 足
   p.rect(-12, -20, 9, 20, { fill: C.pants }, 2);
   p.rect(3, -20, 9, 20, { fill: C.pants }, 2);
-  p.ellipse(-8, -1, 7, 3.5, { fill: '#5a4a3a' });
-  p.ellipse(8, -1, 7, 3.5, { fill: '#5a4a3a' });
+  if (evo >= 5) {
+    // 長ぐつ
+    p.rect(-13, -10, 11, 11, { fill: '#e8c23a', lw: 2 }, 2);
+    p.rect(2, -10, 11, 11, { fill: '#e8c23a', lw: 2 }, 2);
+  } else {
+    p.ellipse(-8, -1, 7, 3.5, { fill: '#5a4a3a' });
+    p.ellipse(8, -1, 7, 3.5, { fill: '#5a4a3a' });
+  }
 
   // 体（ランニングシャツ）
-  p.rect(-15, -48 + bob, 30, 30, { fill: C.shirt }, 8);
-  p.line(-8, -46 + bob, -6, -38 + bob, { lw: 1.6 });
-  p.line(8, -46 + bob, 6, -38 + bob, { lw: 1.6 });
+  if (evo >= 2) {
+    // 作業着（紺）
+    p.rect(-15, -48 + bob, 30, 30, { fill: '#4a5f86' }, 8);
+    p.line(0, -46 + bob, 0, -20 + bob, { lw: 1.4 });
+    p.rect(3, -40 + bob, 8, 6, { fill: '#5d74a0', lw: 1.4 }, 1);
+  } else {
+    p.rect(-15, -48 + bob, 30, 30, { fill: C.shirt }, 8);
+    p.line(-8, -46 + bob, -6, -38 + bob, { lw: 1.6 });
+    p.line(8, -46 + bob, 6, -38 + bob, { lw: 1.6 });
+  }
+  if (evo >= 7) {
+    // 町内会の腕章
+    p.rect(-19, -40 + bob, 8, 6, { fill: '#d9534a', lw: 1.4 }, 1);
+  }
 
   // 腕と道具（右手側）
   const ang = -1.05 + 1.65 * o.swing; // 構え → 振りおろし
@@ -76,10 +101,30 @@ export function drawHorita(p: Pen, x: number, y: number, o: { tier: number; swin
   p.dot(-4.5, hy + 1, 1.7);
   p.dot(4.5, hy + 1, 1.7);
   p.line(-5, hy + 6.5, 5, hy + 6.5, { stroke: '#8a8580', lw: 2.6, amp: 0.5 });
-  // 麦わら帽子
-  p.ellipse(0, hy - 8, 21, 5, { fill: C.hat, lw: 2.2 });
-  p.ellipse(0, hy - 13, 11, 8, { fill: C.hat, lw: 2.2 }, 0, Math.PI, Math.PI * 2);
-  p.rect(-11, hy - 12, 22, 4, { fill: C.hatBand, lw: 1.5 });
+  if (evo >= 1 && evo < 3) {
+    // はちまき（帽子の下。結び目のはしが少しゆれる）
+    p.rect(-13, hy - 6, 26, 4, { fill: '#ffffff', lw: 1.6 }, 1);
+    p.circle(0, hy - 4, 1.6, { fill: '#d9534a', stroke: 'none' });
+    const fl = Math.sin(o.t * 5) * 2;
+    p.line(13, hy - 4, 20, hy - 1 + fl, { stroke: '#ffffff', lw: 2.4 });
+    p.line(13, hy - 4, 19, hy + 3 + fl, { stroke: '#ffffff', lw: 2.4 });
+  }
+  if (evo >= 3) {
+    // ヘルメット（麦わら帽子のかわりに）
+    p.ellipse(0, hy - 6, 17, 4, { fill: '#f2c94c', lw: 2.2 });
+    p.ellipse(0, hy - 8, 13, 11, { fill: '#f2c94c', lw: 2.2 }, 0, Math.PI, Math.PI * 2);
+    p.line(0, hy - 18, 0, hy - 8, { stroke: '#d9a92c', lw: 2 });
+    if (evo >= 4) {
+      // ヘッドライト
+      p.circle(0, hy - 11, 9, { fill: 'rgba(255,245,190,0.4)', stroke: 'none' });
+      p.circle(0, hy - 11, 3.4, { fill: '#fff8d0', lw: 1.6 });
+    }
+  } else {
+    // 麦わら帽子
+    p.ellipse(0, hy - 8, 21, 5, { fill: C.hat, lw: 2.2 });
+    p.ellipse(0, hy - 13, 11, 8, { fill: C.hat, lw: 2.2 }, 0, Math.PI, Math.PI * 2);
+    p.rect(-11, hy - 12, 22, 4, { fill: C.hatBand, lw: 1.5 });
+  }
   c.restore();
 }
 

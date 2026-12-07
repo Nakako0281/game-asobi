@@ -24,11 +24,11 @@ export const BAL = {
   curve: {
     h0: 135,
     m0: 100,
-    // 4〜6番目（縄文・恐竜・地底湖）は M4 で tools/tune_m4.ts が探した値。G は F^0.386（M3 と同じ「硬さと土代の関係」）
-    F: [28, 3.7, 6.5, 4.5, 19, 8.5],
-    G: [3.619, 1.657, 2.06, 1.787, 3.116, 2.284],
-    J: [3.75, 2.86, 13.4, 1.8, 5.9, 5.9],
-    K: [1.04, 49, 28, 32, 101, 101],
+    // 4〜6番目（縄文・恐竜・地底湖）は tools/tune_m4.ts が探した値（M4.1：進化で掘る力が3日に1回 2倍になるぶん、硬い）。G は F^0.386（M3 と同じ「硬さと土代の関係」）
+    F: [28, 3.7, 6.5, 16.3, 60, 12.1],
+    G: [3.619, 1.657, 2.06, 2.937, 4.857, 2.618],
+    J: [3.75, 2.86, 12.1, 3.6, 8.5, 8.5],
+    K: [1.04, 49, 35, 23, 73, 73],
     // 底なしの最後の地層：endlessSpan m 掘るあいだに、硬さが gEnd 倍・土代が qEnd 倍（M3 の 1m あたり 1.004・1.002 を200m ぶん）
     gEnd: 2.22,
     qEnd: 1.49,
@@ -42,9 +42,9 @@ export const BAL = {
     { top: 30, bottom: 100, h0: 0, h1: 0, m0: 0, m1: 0, bossMeters: 1.6 },
     { top: 100, bottom: 250, h0: 0, h1: 0, m0: 0, m1: 0, bossMeters: 110 },
     // M4：縄文に岩盤を置き、恐竜・地底湖・地底人の町を足す（企画 docs/02 の地層案）。深さは見た目（画面は地層ごとの縮尺で描く）
-    { top: 250, bottom: 400, h0: 0, h1: 0, m0: 0, m1: 0, bossMeters: 30 },
-    { top: 400, bottom: 1000, h0: 0, h1: 0, m0: 0, m1: 0, bossMeters: 195 },
-    { top: 1000, bottom: 3000, h0: 0, h1: 0, m0: 0, m1: 0, bossMeters: 175 },
+    { top: 250, bottom: 400, h0: 0, h1: 0, m0: 0, m1: 0, bossMeters: 40 },
+    { top: 400, bottom: 1000, h0: 0, h1: 0, m0: 0, m1: 0, bossMeters: 141 },
+    { top: 1000, bottom: 3000, h0: 0, h1: 0, m0: 0, m1: 0, bossMeters: 185 },
     { top: 3000, bottom: Infinity, h0: 0, h1: 0, m0: 0, m1: 0, bossMeters: 0 },
   ] as Stratum[],
 
@@ -80,6 +80,12 @@ export const BAL = {
     //   いちばん安い物から買う人が、効かない設備にお金を注ぎつづける罠になっていた（Bot：6枚目まで 1.7倍 おそい）。深い地層の設備は M5
     maxLv: 25,
   },
+
+  // M4.1：堀田さんの進化（プレイテスト 2026-12-07「深くなると、上げられるのがスコップとポチだけで つまらない」）
+  //   第1章のあと（縄文の層から）、地層ごとに perStratum 個の「光るかけら」が決まった深さに埋まっている（地層の長さを等分した真ん中）
+  //   かけらを need 個 ＋ お金（いまの最高記録の深さの土代 priceMeters m ぶん。「国家予算」の使い道）で、堀田さんが進化する：掘る力（堀田さんもポチも）× mult
+  //   レベルは下げない（手放させない：M2 の自由研究の反省、損失回避）。地層1つで2回くらい、3〜4日に1回（docs/01 §3）
+  evo: { fromStratum: 3, perStratum: 6, need: 3, mult: 2, priceMeters: 25 },
 
   // 岩盤ボス。制限時間はない（その日の体力がそのまま制限時間）。割るまでのあいだ体力は減る
   // introTime のあいだ（「なにか かたいものに当たった！」）は体力が減らない
@@ -298,4 +304,29 @@ export function stratumSpan(k: number): number {
 /** 地層 k の出土品の平均間隔（m）。passed = 岩盤を割って通りすぎた地層 */
 export function itemSpacingMean(k: number, passed = false): number {
   return ((stratumSpan(k) * (BAL.items.spacing[0] + BAL.items.spacing[1])) / 2) * (passed ? BAL.items.passed : 1);
+}
+
+// ---- 堀田さんの進化（M4.1）
+
+/** 進化の倍率（掘る力にかける） */
+export function evoMult(evo: number): number {
+  return Math.pow(BAL.evo.mult, evo);
+}
+
+/** i 番目（0から）の光るかけらが埋まっている深さ。地層 fromStratum から、地層ごとに perStratum 個（底なしの地層は endlessSpan m ごと） */
+export function kakeraDepth(i: number): number {
+  const e = BAL.evo;
+  let k = e.fromStratum;
+  while (k < BAL.strata.length - 1 && i >= e.perStratum) {
+    i -= e.perStratum;
+    k++;
+  }
+  const st = BAL.strata[k];
+  return st.top + (stratumSpan(k) / e.perStratum) * (i + 0.5);
+}
+
+/** 進化の値段（最高記録の深さの土代 priceMeters m ぶん） */
+export function evoPrice(best: number): number {
+  const k = Math.max(0, stratumAt(best));
+  return moneyPerMeter(best, k) * BAL.evo.priceMeters;
 }

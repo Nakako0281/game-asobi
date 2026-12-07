@@ -31,6 +31,9 @@ import {
   toolPower,
   toolTier,
   upgradeCost,
+  evoMult,
+  evoPrice,
+  kakeraDepth,
 } from './balance';
 import { STRATA } from './data/strata';
 
@@ -91,7 +94,9 @@ export type GameEvent =
   | { t: 'set'; k: number }
   | { t: 'discover'; id: FacilityId } // 大物を掘り当てた（はじめて）
   | { t: 'build'; id: FacilityId; lv: number }
-  | { t: 'clear'; k: number }; // 区切りの岩盤（CHAPTER_BOSSES）を はじめて割った
+  | { t: 'clear'; k: number } // 区切りの岩盤（CHAPTER_BOSSES）を はじめて割った
+  | { t: 'kakera'; n: number; k: number } // 光るかけらを見つけた（n = 手もちの数、k = 地層）
+  | { t: 'evo'; evo: number }; // 堀田さんが進化した
 
 export interface State {
   v: number; // セーブの版
@@ -116,6 +121,9 @@ export interface State {
   bestBossFrac: number; // 最高記録が岩盤の前のとき、削った割合
   zukan: Record<string, number>; // 図鑑（出土品の id → 見つけた数）
   last: DayResult | null; // きのう（いちばん最近の日）の結果
+  evo: number; // 堀田さんの進化の回数（M4.1）
+  kakera: number; // 手もちの光るかけら
+  kakeraGot: number; // これまでに見つけた光るかけらの数（次は kakeraDepth(kakeraGot) にある）
 
   // ---- その日だけのもの
   phase: Phase;
@@ -151,7 +159,7 @@ export interface State {
   events: GameEvent[];
 }
 
-export const SAVE_VERSION = 5;
+export const SAVE_VERSION = 6;
 
 export function newState(seed = 12345): State {
   const s: State = {
@@ -175,6 +183,9 @@ export function newState(seed = 12345): State {
     bestBossFrac: 0,
     zukan: {},
     last: null,
+    evo: 0,
+    kakera: 0,
+    kakeraGot: 0,
     phase: 'rest',
     phaseTimer: 0,
     depth: 0,
@@ -214,7 +225,8 @@ export function newState(seed = 12345): State {
 /** 古いセーブを今の形にする。M3（v4）はそのまま引き継ぐ。M1・M2 は図鑑だけ（遊び方が変わったので、強化は最初から）。読めなければ null */
 export function migrate(raw: Record<string, unknown>): State | null {
   if (raw.v === SAVE_VERSION) return raw as unknown as State;
-  if (raw.v === 4) return fromM3(raw as unknown as State);
+  if (raw.v === 5) return fromM4(raw as unknown as State);
+  if (raw.v === 4) return fromM4(fromM3(raw as unknown as State));
   let zukan: Record<string, number> | undefined;
   if (raw.v === 3) zukan = (raw.meta as { zukan?: Record<string, number> } | undefined)?.zukan;
   else if (raw.v === 2) zukan = raw.found as Record<string, number> | undefined;
@@ -247,6 +259,15 @@ function fromM3(s: State): State {
   }
   s.nextItems = [];
   s.events = [];
+  return s;
+}
+
+/** M4（v5）→ M4.1：進化はまだ0回。かけらは、次に通ったときに拾える（上から順に、通りすぎた分をまとめて） */
+function fromM4(s: State): State {
+  s.v = SAVE_VERSION;
+  s.evo = 0;
+  s.kakera = 0;
+  s.kakeraGot = 0;
   return s;
 }
 
@@ -367,6 +388,12 @@ function applyPower(s: State, power: number, src: 'hero' | 'pochi') {
   const before = s.depth;
   s.depth += m;
   emit(s, { t: 'dig', meters: m, money, src });
+  // 光るかけら（決まった深さ。はじめて通ったときだけ）
+  while (s.depth >= kakeraDepth(s.kakeraGot)) {
+    s.kakeraGot++;
+    s.kakera++;
+    emit(s, { t: 'kakera', n: s.kakera, k });
+  }
   // 大物を掘り当てる（決まった深さ。はじめて通ったときだけ）
   for (const f of BAL.garden.facilities)
     if (before < f.depth && s.depth >= f.depth && !s.found.includes(f.id)) {
@@ -458,7 +485,7 @@ function swing(s: State, boost: boolean) {
   s.todaySwings++;
   s.lastSwing = s.t;
   emit(s, { t: 'swing', boost });
-  applyPower(s, toolPower(s.toolLv), 'hero');
+  applyPower(s, toolPower(s.toolLv) * evoMult(s.evo), 'hero');
 }
 
 /** その日の記録（深さ、岩盤の前なら削った割合）がきのうまでの最高を越えたか */
@@ -607,6 +634,26 @@ export function buy(s: State, kind: UpgradeKind): boolean {
   return true;
 }
 
+// ---- 堀田さんの進化（M4.1）
+
+export function evoCostOf(s: State): number {
+  return evoPrice(s.best);
+}
+
+/** 進化できるか（縁側で、かけらが足りて、お金もある） */
+export function canEvolve(s: State): boolean {
+  return s.phase === 'rest' && s.kakera >= BAL.evo.need && s.money >= evoCostOf(s);
+}
+
+export function evolve(s: State): boolean {
+  if (!canEvolve(s)) return false;
+  s.money -= evoCostOf(s);
+  s.kakera -= BAL.evo.need;
+  s.evo++;
+  emit(s, { t: 'evo', evo: s.evo });
+  return true;
+}
+
 // ---- 庭の設備
 
 /** 毎晩、庭の設備から入るお金 */
@@ -708,7 +755,7 @@ export function step(s: State, dt: number) {
       swing(s, swingRate(s) > BAL.dig.autoSwing);
     }
     // ポチ
-    if (s.pochiLv > 0) applyPower(s, pochiDps(s.pochiLv) * dt, 'pochi');
+    if (s.pochiLv > 0) applyPower(s, pochiDps(s.pochiLv) * evoMult(s.evo) * dt, 'pochi');
   }
 
   // 光る何か
@@ -734,17 +781,17 @@ export function step(s: State, dt: number) {
 export function digSpeed(s: State, boost = s.pressing): number {
   const h = hardness(s.depth, s.stratum);
   const swing = boost ? BAL.dig.boostSwing : BAL.dig.autoSwing;
-  return (swing * toolPower(s.toolLv) + pochiDps(s.pochiLv)) / h;
+  return ((swing * toolPower(s.toolLv) + pochiDps(s.pochiLv)) * evoMult(s.evo)) / h;
 }
 
 /** 1振りで進む深さ（表示用） */
 export function metersPerSwing(s: State): number {
-  return toolPower(s.toolLv) / hardness(s.depth, s.stratum);
+  return (toolPower(s.toolLv) * evoMult(s.evo)) / hardness(s.depth, s.stratum);
 }
 
 /** ポチが毎秒進む深さ（表示用） */
 export function metersPerSecPochi(s: State, lv = s.pochiLv): number {
-  return pochiDps(lv) / hardness(s.depth, s.stratum);
+  return (pochiDps(lv) * evoMult(s.evo)) / hardness(s.depth, s.stratum);
 }
 
 /** 自動プレイBotなどで、溜まったできごとを取り出す */
@@ -772,11 +819,11 @@ export function habitRate(s: State): number {
 }
 
 /** 強化 change を1つ買ったら、あした どこまで掘れそうか（出土品・光る何かの運は入れない。押し方はきのうと同じ） */
-export function predictDay(s: State, change?: UpgradeKind, rate = habitRate(s)): Forecast {
+export function predictDay(s: State, change?: UpgradeKind | 'evo', rate = habitRate(s)): Forecast {
   const tool = s.toolLv + (change === 'tool' ? 1 : 0);
   const pochi = s.pochiLv + (change === 'pochi' ? 1 : 0);
   const bottle = s.bottleLv + (change === 'bottle' ? 1 : 0);
-  const P = toolPower(tool) * rate + pochiDps(pochi);
+  const P = (toolPower(tool) * rate + pochiDps(pochi)) * evoMult(s.evo + (change === 'evo' ? 1 : 0));
   let stamina = bottleSecs(bottle);
   let d = BAL.start.depth;
   let k = 0;
