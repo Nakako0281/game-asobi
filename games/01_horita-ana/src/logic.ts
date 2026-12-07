@@ -1,5 +1,8 @@
 // ゲームのルール本体。画面にも音にも依存しない（自動プレイBotからそのまま動かせる）
 //
+// M4：地層を7つに（縄文に岩盤、恐竜・地底湖・地底人の町）。出土品は先の10個まで見え、中身の格（めずらしさ）も先に決まっている。
+//     通りすぎた地層では出土品がまばら。縁側の札に「あした どこまで掘れそうか」を出す（predictDay）
+//
 // M3：1日 = 1回の挑戦（docs/02_concept_horita.md「M3」）
 //   朝、地表から掘りはじめる → 体力（水筒）が毎秒減る → 0になったら その日はおしまい
 //   → 縁側で強化を買う（お金・強化・図鑑・最高記録は残る）→ 次の日、また地表から（穴は町内会が埋め戻す）
@@ -8,7 +11,8 @@ import {
   BAL,
   FACILITY_IDS,
   type FacilityId,
-  LAST_BOSS_STRATUM,
+  BOSS_COUNT,
+  CHAPTER_BOSSES,
   type UpgradeKind,
   facilityCost,
   facilityIncome,
@@ -23,6 +27,7 @@ import {
   moneyPerMeter,
   pochiDps,
   pochiTier,
+  stratumSpan,
   toolPower,
   toolTier,
   upgradeCost,
@@ -53,6 +58,14 @@ export interface DayResult {
   garden: number; // その夜、庭の設備から入ったお金
   /** その日に岩盤を割った時刻と、はじめて割った日の時刻（強くなった実感：「はじめて 58秒 → 今日 3秒」） */
   laps: { k: number; now: number; first: number }[];
+  /** その日に振った回数（あしたの予想に、その人の押し方を使う） */
+  swings: number;
+}
+
+/** 地中で待っている出土品：掘った距離 at に着くと出る。r は中身の格（0 ふつう 〜 3 でんせつ）。先に決まっていて、画面に見える */
+export interface Buried {
+  at: number;
+  r: number;
 }
 
 /** 画面・音・Botに伝えるできごと */
@@ -78,7 +91,7 @@ export type GameEvent =
   | { t: 'set'; k: number }
   | { t: 'discover'; id: FacilityId } // 大物を掘り当てた（はじめて）
   | { t: 'build'; id: FacilityId; lv: number }
-  | { t: 'clear' };
+  | { t: 'clear'; k: number }; // 区切りの岩盤（CHAPTER_BOSSES）を はじめて割った
 
 export interface State {
   v: number; // セーブの版
@@ -128,8 +141,9 @@ export interface State {
   boostUntil: number;
   swingAcc: number;
   lastSwing: number;
-  nextItems: number[]; // 次の出土品が出る dug の値（近い順に3つ。画面に「埋まっている何か」として見せる）
-  mapItems: number; // 宝の地図：あと何個「めずらしい」以上が確定か
+  nextItems: Buried[]; // 次の出土品（近い順に BAL.items.ahead 個。画面に「埋まっている何か」として見せる）
+  mapItems: number; // M3 の名残（使わない。M4 から宝の地図は、先に見えている出土品の格を上げる）
+  todaySwings: number;
   shinyTimer: number;
   shinyLife: number; // >0 のとき光る何かが出ている
   swings: number;
@@ -137,7 +151,7 @@ export interface State {
   events: GameEvent[];
 }
 
-export const SAVE_VERSION = 4;
+export const SAVE_VERSION = 5;
 
 export function newState(seed = 12345): State {
   const s: State = {
@@ -186,6 +200,7 @@ export function newState(seed = 12345): State {
     lastSwing: -99,
     nextItems: [],
     mapItems: 0,
+    todaySwings: 0,
     shinyTimer: 0,
     shinyLife: 0,
     swings: 0,
@@ -196,15 +211,42 @@ export function newState(seed = 12345): State {
   return s;
 }
 
-/** 古いセーブ（M1・M2）を今の形にする。図鑑だけ引き継ぐ（遊び方が変わったので、強化は最初から）。読めなければ null */
+/** 古いセーブを今の形にする。M3（v4）はそのまま引き継ぐ。M1・M2 は図鑑だけ（遊び方が変わったので、強化は最初から）。読めなければ null */
 export function migrate(raw: Record<string, unknown>): State | null {
   if (raw.v === SAVE_VERSION) return raw as unknown as State;
+  if (raw.v === 4) return fromM3(raw as unknown as State);
   let zukan: Record<string, number> | undefined;
   if (raw.v === 3) zukan = (raw.meta as { zukan?: Record<string, number> } | undefined)?.zukan;
   else if (raw.v === 2) zukan = raw.found as Record<string, number> | undefined;
   else return null;
   const s = newState((raw.seed as number) ?? 12345);
   s.zukan = { ...(zukan ?? {}) };
+  return s;
+}
+
+/**
+ * M3（v4）のセーブ → M4。お金・強化・庭・図鑑・日付は全部そのまま。
+ * M3 では縄文の層に底がなかったので、400m（新しい岩盤）より深い最高記録は 400m にそろえる（あしたは土偶の岩盤から）
+ */
+function fromM3(s: State): State {
+  s.v = SAVE_VERSION;
+  s.todaySwings = 0;
+  s.mapItems = 0;
+  if (s.last && s.last.swings == null) s.last.swings = 0;
+  const jomon = BAL.strata[3];
+  if (s.best > jomon.bottom) {
+    s.best = jomon.bottom;
+    s.bestBossFrac = 0;
+  }
+  if (s.phase !== 'rest') {
+    // 掘っている途中のセーブは、その日をおしまいにして縁側から（地層の形が変わったため）
+    s.phase = 'rest';
+    s.stamina = 0;
+    s.depth = Math.min(s.depth, s.best);
+    s.stratum = 0;
+  }
+  s.nextItems = [];
+  s.events = [];
   return s;
 }
 
@@ -260,14 +302,32 @@ function emit(s: State, e: GameEvent) {
   s.events.push(e);
 }
 
+/** 岩盤を割って通りすぎた地層か（出土品がまばら） */
+function isPassed(s: State, k: number): boolean {
+  return k < s.broken;
+}
+
+/** 中身の格を決める（minRarity 以上） */
+function rollRarity(s: State, minRarity = 0): number {
+  const rs = BAL.items.rarities;
+  let total = 0;
+  for (let i = minRarity; i < rs.length; i++) total += rs[i].weight;
+  let r = rand(s) * total;
+  for (let i = minRarity; i < rs.length; i++) {
+    r -= rs[i].weight;
+    if (r <= 0) return i;
+  }
+  return minRarity;
+}
+
+/** 先に見えている出土品を BAL.items.ahead 個まで足す（中身の格も、ここで決まる） */
 function fillItems(s: State) {
   const k = Math.min(s.stratum, BAL.strata.length - 1);
-  const st = BAL.strata[k];
-  const span = isFinite(st.bottom) ? st.bottom - st.top : 200;
+  const span = stratumSpan(k) * (isPassed(s, k) ? BAL.items.passed : 1);
   const [a, b] = BAL.items.spacing;
-  while (s.nextItems.length < 3) {
-    const last = s.nextItems.length ? s.nextItems[s.nextItems.length - 1] : s.dug;
-    s.nextItems.push(last + span * (a + rand(s) * (b - a)));
+  while (s.nextItems.length < BAL.items.ahead) {
+    const last = s.nextItems.length ? s.nextItems[s.nextItems.length - 1].at : s.dug;
+    s.nextItems.push({ at: last + span * (a + rand(s) * (b - a)), r: rollRarity(s) });
   }
 }
 
@@ -329,10 +389,9 @@ function applyPower(s: State, power: number, src: 'hero' | 'pochi') {
 function advanceDug(s: State, m: number) {
   s.dug += m;
   let n = 0;
-  while (s.nextItems.length && s.dug >= s.nextItems[0]) {
-    s.nextItems.shift();
-    spawnItem(s, s.mapItems > 0 ? 1 : 0);
-    if (s.mapItems > 0) s.mapItems--;
+  while (s.nextItems.length && s.dug >= s.nextItems[0].at) {
+    const it = s.nextItems.shift()!;
+    spawnItem(s, it.r);
     // 一度に出るのは最大3個（それ以上の分は飛ばす。画面があふれないように）
     if (++n >= 3) {
       s.nextItems = [];
@@ -354,34 +413,24 @@ function winBoss(s: State) {
   if (first) s.passRecord[k] = s.dayT;
   else if (s.passRecord[k] != null) s.todayLaps.push({ k, now: s.dayT, first: s.passRecord[k] });
   // 割ったら必ず「めずらしい」以上の出土品
-  spawnItem(s, 1);
+  spawnItem(s, rollRarity(s, 1));
   s.stratum++;
   s.phase = 'dig';
   s.bossHp = 0;
   if (first) s.broken = k + 1;
   // 次の地層の出土品の間隔にそろえ直す
-  s.nextItems = [s.dug + 0.3];
+  s.nextItems = [{ at: s.dug + 0.3, r: rollRarity(s) }];
   fillItems(s);
   emit(s, { t: 'stratum', k: s.stratum, first });
-  if (first && k === LAST_BOSS_STRATUM && !s.cleared) {
-    s.cleared = true;
-    emit(s, { t: 'clear' });
+  if (first && CHAPTER_BOSSES.includes(k)) {
+    if (k === CHAPTER_BOSSES[0]) s.cleared = true;
+    emit(s, { t: 'clear', k });
   }
 }
 
-function spawnItem(s: State, minRarity = 0) {
+/** 出土品が出る。rarity は先に決まっている中身の格（その格の物がない地層では、1つ下げる） */
+function spawnItem(s: State, rarity: number) {
   const rs = BAL.items.rarities;
-  let total = 0;
-  for (let i = minRarity; i < rs.length; i++) total += rs[i].weight;
-  let r = rand(s) * total;
-  let rarity = minRarity;
-  for (let i = minRarity; i < rs.length; i++) {
-    r -= rs[i].weight;
-    if (r <= 0) {
-      rarity = i;
-      break;
-    }
-  }
   const k = Math.min(s.stratum, STRATA.length - 1);
   const list = STRATA[k].items;
   let pool = list.filter((it) => it.rarity === rarity);
@@ -391,7 +440,7 @@ function spawnItem(s: State, minRarity = 0) {
   }
   const item = pool[Math.floor(rand(s) * pool.length)];
   const jitter = 1 + BAL.items.jitter * (rand(s) * 2 - 1);
-  const base = moneyPerMeter(s.depth, Math.min(s.stratum, BAL.strata.length - 1)) * itemSpacingMean(k) * soilMult(s);
+  const base = moneyPerMeter(s.depth, Math.min(s.stratum, BAL.strata.length - 1)) * itemSpacingMean(k, isPassed(s, k)) * soilMult(s);
   const value = addMoney(s, base * rs[rarity].value * jitter);
   const first = !s.zukan[item.id];
   s.zukan[item.id] = (s.zukan[item.id] ?? 0) + 1;
@@ -406,6 +455,7 @@ function spawnItem(s: State, minRarity = 0) {
 
 function swing(s: State, boost: boolean) {
   s.swings++;
+  s.todaySwings++;
   s.lastSwing = s.t;
   emit(s, { t: 'swing', boost });
   applyPower(s, toolPower(s.toolLv), 'hero');
@@ -435,6 +485,7 @@ function endDay(s: State) {
     secs: s.dayT,
     garden: 0,
     laps: [...s.todayLaps],
+    swings: s.todaySwings,
   };
   // 夜：庭の設備から お金が入る（縁側ですぐ使える）
   const night = gardenIncome(s);
@@ -487,11 +538,12 @@ export function startDay(s: State): boolean {
   s.boostUntil = 0;
   s.swingAcc = 0;
   s.mapItems = 0;
+  s.todaySwings = 0;
   s.shinyLife = 0;
   const [a, b] = BAL.shiny.first;
   s.shinyTimer = a + rand(s) * (b - a);
   // 最初の出土品はすぐ近くに（始めてすぐ、何かが見えている）
-  s.nextItems = [BAL.items.first];
+  s.nextItems = [{ at: BAL.items.first, r: rollRarity(s) }];
   fillItems(s);
   emit(s, { t: 'dayStart', day: s.day });
   return true;
@@ -608,7 +660,13 @@ export function collectShiny(s: State): ShinyKind | null {
     const k = Math.min(s.stratum, BAL.strata.length - 1);
     value = addMoney(s, moneyPerMeter(s.depth, k) * soilMult(s) * BAL.shiny.moneyMeters);
   } else {
-    s.mapItems += BAL.shiny.mapItems;
+    // 宝の地図：先に見えている出土品のうち、近い mapItems 個が「めずらしい」以上になる（画面で光り方が変わる）
+    let n = 0;
+    for (const it of s.nextItems) {
+      if (n >= BAL.shiny.mapItems) break;
+      if (it.r < 1) it.r = rollRarity(s, 1);
+      n++;
+    }
     value = BAL.shiny.mapItems;
   }
   emit(s, { t: 'shinyGot', kind, value });
@@ -694,4 +752,54 @@ export function drain(s: State): GameEvent[] {
   const ev = s.events;
   s.events = [];
   return ev;
+}
+
+// ---- あしたの予想（縁側の札に「あした 約○m」と出す）
+// M3 のプレイテスト①「道具を上げずに体力を増やすと、全然進まない」：札が「体力 19 → 22秒」としか言わず、結果が予想できなかった
+// 選択が面白いのは、選んだ結果を予想できるとき（Sid Meier）。比べられる単位（深さ）で見せる（docs/lessons.md）
+
+export interface Forecast {
+  depth: number;
+  /** 岩盤の前で終わるなら、その地層と、削れる割合 */
+  bossK: number | null;
+  frac: number;
+}
+
+/** その人の押し方（きのう1秒に何回振ったか）。はじめての日は放っておく速さ */
+export function habitRate(s: State): number {
+  const r = s.last && s.last.secs > 3 && s.last.swings > 0 ? s.last.swings / s.last.secs : BAL.dig.autoSwing;
+  return Math.min(BAL.dig.boostSwing, Math.max(BAL.dig.autoSwing, r));
+}
+
+/** 強化 change を1つ買ったら、あした どこまで掘れそうか（出土品・光る何かの運は入れない。押し方はきのうと同じ） */
+export function predictDay(s: State, change?: UpgradeKind, rate = habitRate(s)): Forecast {
+  const tool = s.toolLv + (change === 'tool' ? 1 : 0);
+  const pochi = s.pochiLv + (change === 'pochi' ? 1 : 0);
+  const bottle = s.bottleLv + (change === 'bottle' ? 1 : 0);
+  const P = toolPower(tool) * rate + pochiDps(pochi);
+  let stamina = bottleSecs(bottle);
+  let d = BAL.start.depth;
+  let k = 0;
+  const dt = 0.25;
+  // 掘る：1つの地層の中は metersFor で正確に進める（硬さが指数的に増えるので、細かく刻まなくてよい）
+  while (stamina > 0) {
+    const st = BAL.strata[k];
+    const m = metersFor(d, k, P * dt);
+    if (d + m < st.bottom) {
+      d += m;
+      stamina -= dt;
+      continue;
+    }
+    // 岩盤に着いた：着くまでの時間を差し引いて、岩盤を削る
+    const part = Math.max(0, (st.bottom - d) / Math.max(1e-12, m)) * dt;
+    stamina -= part;
+    d = st.bottom;
+    if (k >= BOSS_COUNT || stamina <= 0) break;
+    const hp = bossHp(k);
+    const need = hp / P;
+    if (need >= stamina) return { depth: d, bossK: k, frac: Math.min(1, (stamina * P) / hp) };
+    stamina -= need;
+    k++;
+  }
+  return { depth: d, bossK: isFinite(BAL.strata[k].bottom) && d >= BAL.strata[k].bottom ? k : null, frac: 0 };
 }

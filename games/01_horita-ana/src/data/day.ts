@@ -1,13 +1,20 @@
 // M3：1日の流れのテキスト（朝・力つきたとき・縁側）。トーン：真顔のシュール
 // 文字は少なく。数字は大きく、説明は短く（プレイテスト「文字ばっかりだと読む気が起きない」）
 
-/** 何日目か → 日付（夏休みは 7月21日から。8月31日を過ぎても、掘る） */
-export function dateOf(day: number): string {
-  const d = 20 + day; // 7月21日 = 1日目
-  if (d <= 31) return `7月${d}日`;
-  if (d <= 62) return `8月${d - 31}日`;
-  return `9月${d - 62}日`;
+/** 何日目か → 月と日（夏休みは 7月21日から。1日遊ぶと1日すすむ。8月31日を過ぎても、掘る。年が明けても、掘る） */
+export function monthDay(day: number): { m: number; d: number } {
+  const t = new Date(Date.UTC(2001, 6, 21) + (day - 1) * 86400000); // 2001年はうるう年でない、ふつうの年
+  return { m: t.getUTCMonth() + 1, d: t.getUTCDate() };
 }
+
+/** 何日目か → 日付 */
+export function dateOf(day: number): string {
+  const { m, d } = monthDay(day);
+  return `${m}月${d}日`;
+}
+
+/** 夏休みの最後の日（8月31日）は何日目か */
+export const SUMMER_LAST_DAY = 42;
 
 export const DAY = {
   /** 朝。穴は町内会が埋め戻している */
@@ -30,8 +37,11 @@ export const DAY = {
   night: '穴は 夜のうちに 町内会が 埋めます',
   freeTool: '素手じゃ たいへんでしょ。軍手あるわよ',
   pochiUnlock: 'ポチも 掘りたいって',
-  clearTitle: '3つ目の岩盤を 割った！',
-  clearSub: 'このさきは 縄文の層。どこまで掘れるか',
+  /** 区切りの岩盤を割ったとき（CHAPTER_BOSSES の順） */
+  chapters: [
+    { title: '3つ目の岩盤を 割った！', sub: 'このさきは 縄文の層。まだ 続く', share: '庭から縄文の層まで掘った' },
+    { title: '6つ目の岩盤を 割った！', sub: 'このさきは 地底人の町。回覧板が まわってくる', share: '庭から地底人の町まで掘った' },
+  ],
 };
 
 /** 水筒（体力）の入れ物。5Lvごとに大きくなる */

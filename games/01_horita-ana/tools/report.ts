@@ -1,7 +1,8 @@
 // バランスの確認レポート: npm run bot
 // M3：1日ずつの記録（ふつうのプレイヤー）と、プレイヤー層・買い方ごとのクリア時間
-import { NORMAL_PRESS, PLAYER_PRESS, type Policy, runBot } from './bot';
-import { stats } from './tune_core';
+// M4：縄文・恐竜・地底湖（4〜6枚目の岩盤）の数字と、買い方ごとの6枚目までの時間
+import { NORMAL_PRESS, PLAYER_PRESS, type Policy, median, runBot } from './bot';
+import { stats, stats4 } from './tune_core';
 
 const f = (x: number | null | undefined, w = 5) => (x == null || !isFinite(x) ? '-'.padStart(w) : x.toFixed(0).padStart(w));
 const mmss = (x: number | null) => (x == null ? '  -  ' : `${Math.floor(x / 60)}:${String(Math.floor(x % 60)).padStart(2, '0')}`);
@@ -27,3 +28,23 @@ for (const p of PLAYER_PRESS) {
   });
   console.log(`${p.toFixed(1).padStart(7)} | ${cells.join(' | ')}`);
 }
+
+console.log('\nM4：6枚目の岩盤まで（ふつうのプレイヤー、3人のまん中）');
+const seeds = [1, 2, 3];
+const m4 = seeds.map((seed) => stats4(runBot({ press: NORMAL_PRESS, seed, stopAtBoss: 5, maxDays: 200 })));
+const keys = Object.keys(m4[0]) as (keyof (typeof m4)[0])[];
+console.log(Object.fromEntries(keys.map((k) => [k, Number(median(m4, (x) => x[k]).toPrecision(4))])));
+const total = median(m4, (x) => x.total);
+console.log('買い方ごとの6枚目までの時間（ふつうの押し方）');
+for (const [name, o] of [
+  ['考えて買う', { policy: 'smart' as Policy }],
+  ['札の予想だけ見る', { policy: 'forecast' as Policy }],
+  ['いちばん安い物から', { policy: 'cheapest' as Policy }],
+  ['道具だけ', { policy: 'toolOnly' as Policy }],
+  ['体力から', { policy: 'bottleFirst' as Policy }],
+] as const) {
+  const t = median(seeds, (seed) => runBot({ press: NORMAL_PRESS, seed, stopAtBoss: 5, maxDays: 300, ...o }).breakT[5] ?? Infinity);
+  console.log(`  ${name.padEnd(10, '　')} ${mmss(t)}  (${(t / total).toFixed(2)}倍)`);
+}
+const idle = median(seeds, (seed) => runBot({ press: 0, seed, stopAtBoss: 5, maxDays: 300 }).breakT[5] ?? Infinity);
+console.log(`  ${'まったく押さない'.padEnd(10, '　')} ${mmss(idle)}  (${(idle / total).toFixed(2)}倍)`);

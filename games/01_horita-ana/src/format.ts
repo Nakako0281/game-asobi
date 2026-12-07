@@ -1,6 +1,12 @@
 // 数字の表示
 
+// M4：深い地層ではお金が京を超えるので、日本の数の単位を澗まで足す
 const UNITS = [
+  { v: 1e36, s: '澗' },
+  { v: 1e32, s: '溝' },
+  { v: 1e28, s: '穣' },
+  { v: 1e24, s: '秭' },
+  { v: 1e20, s: '垓' },
   { v: 1e16, s: '京' },
   { v: 1e12, s: '兆' },
   { v: 1e8, s: '億' },
@@ -17,6 +23,7 @@ export function num(n: number): string {
   for (const u of UNITS) {
     if (n >= u.v) {
       const x = n / u.v;
+      if (x >= 1e4) return x.toExponential(2) + u.s;
       return (x >= 100 ? x.toFixed(0) : x >= 10 ? x.toFixed(1) : x.toFixed(2)) + u.s;
     }
   }

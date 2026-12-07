@@ -89,7 +89,7 @@ export function drawTool(p: Pen, tier: number, x: number, y: number, s: number) 
   c.save();
   c.translate(x, y);
   c.scale(s, s);
-  switch (Math.min(tier, 7)) {
+  switch (Math.min(tier, 10)) {
     case 0: // 素手（軍手）
       p.circle(4, 0, 5.5, { fill: '#f4f1e8', lw: 2 });
       break;
@@ -125,23 +125,61 @@ export function drawTool(p: Pen, tier: number, x: number, y: number, s: number) 
       p.line(54, 16, 54, 22, { lw: 2 });
       p.line(60, 15, 60, 21, { lw: 2 });
       break;
-    default: // よくわからない機械
+    case 7: // よくわからない機械
       p.rect(-4, -8, 36, 16, { fill: '#d8d2f2' }, 8);
       p.circle(16, 0, 4, { fill: '#7ee0d0' });
       p.line(10, -8, 6, -20, { lw: 1.5 });
       p.dot(6, -21, 2.5, C.red);
       p.poly([32, -6, 52, 0, 32, 6], { fill: '#9be8ff' });
       break;
+    case 8: // シールドマシン（手持ち）：丸い刃の板
+      p.rect(-6, -6, 34, 12, { fill: C.yellow }, 3);
+      p.circle(44, 0, 18, { fill: '#9aa3a3' });
+      for (let i = 0; i < 6; i++) {
+        const a = (i / 6) * Math.PI * 2;
+        p.line(44, 0, 44 + Math.cos(a) * 16, Math.sin(a) * 16, { lw: 1.4 });
+      }
+      p.circle(44, 0, 4, { fill: C.red });
+      break;
+    case 9: // ロケット（下向き）
+      p.rect(-6, -7, 40, 14, { fill: '#f6f2e8' }, 6);
+      p.poly([34, -7, 52, 0, 34, 7], { fill: C.red });
+      p.poly([-6, -7, -16, -14, -6, -2], { fill: C.blue });
+      p.poly([-6, 7, -16, 14, -6, 2], { fill: C.blue });
+      p.circle(14, 0, 3.5, { fill: '#9be8ff' });
+      p.poly([-8, -4, -22, 0, -8, 4], { fill: '#ffb347', stroke: 'none' });
+      break;
+    default: // 金のスコップ（結局 スコップ）
+      p.rect(-6, -2.5, 34, 5, { fill: '#e2b13c' }, 2);
+      p.poly([28, -9, 46, -8, 53, 0, 46, 8, 28, 9], { fill: '#f2c94c' });
+      p.line(32, -5, 44, -4, { stroke: '#fff8d0', lw: 1.6 });
+      break;
   }
   c.restore();
 }
 
-/** ポチ。(x, y) は足元。左（堀田さん）を向いて掘る */
-export function drawPochi(p: Pen, x: number, y: number, o: { t: number; digging: boolean; tier: number }) {
+/**
+ * ポチ。(x, y) は足元。左（堀田さん）を向いて掘る。
+ * speed: 前足の速さ（1秒あたりの角度。強いほど速い：game.ts の pochiPace）/ over: 目で追える速さを越えたぶん（残像と、うしろの線）
+ */
+export function drawPochi(p: Pen, x: number, y: number, o: { t: number; digging: boolean; tier: number; speed?: number; over?: number }) {
   const c = p.ctx;
   c.save();
   c.translate(x, y);
-  const k = o.digging ? Math.sin(o.t * 28) : 0;
+  const sp = o.speed ?? 28;
+  const over = o.digging ? (o.over ?? 0) : 0;
+  const k = o.digging ? Math.sin(o.t * sp) : 0;
+  // 速すぎるときは、体が小きざみにふるえる
+  if (over > 0) c.translate(Math.sin(o.t * 53) * Math.min(1.2, over * 0.4), 0);
+  // うしろに流れる線（速さ）
+  if (over > 0) {
+    const n = Math.min(4, 1 + Math.floor(over));
+    for (let i = 0; i < n; i++) {
+      const yy = -20 + i * 5;
+      const len = 8 + ((o.t * 90 + i * 7) % 10);
+      p.line(20, yy, 20 + len, yy, { stroke: 'rgba(255,248,232,0.8)', lw: 1.6, amp: 0.2 });
+    }
+  }
   // オーラ（神話）
   if (o.tier >= 4) p.ellipse(0, -14, 26, 20, { fill: 'rgba(255,230,140,0.35)', stroke: 'none' });
   // しっぽ
@@ -151,7 +189,15 @@ export function drawPochi(p: Pen, x: number, y: number, o: { t: number; digging:
   // 体
   p.ellipse(2, -12, 14, 8, { fill: C.dog, lw: 2.2 });
   p.ellipse(-4, -9, 6, 4, { fill: C.dogLight, stroke: 'none' });
-  // 前足（掘る）
+  // 前足（掘る）。速すぎるときは残像
+  if (over > 0) {
+    c.save();
+    c.globalAlpha = Math.min(0.5, 0.2 + over * 0.1);
+    const k2 = Math.sin(o.t * sp + 1.6);
+    p.rect(-12, -8 + k2 * 3, 5, 8, { fill: C.dog, stroke: 'none' }, 2);
+    p.rect(-6, -8 - k2 * 3, 5, 8, { fill: C.dog, stroke: 'none' }, 2);
+    c.restore();
+  }
   p.rect(-12, -8 + k * 3, 5, 8, { fill: C.dog, lw: 1.8 }, 2);
   p.rect(-6, -8 - k * 3, 5, 8, { fill: C.dog, lw: 1.8 }, 2);
   // 頭
@@ -231,6 +277,47 @@ export function drawBoss(p: Pen, k: number, cx: number, y: number, o: { hp: numb
     p.circle(42, 22, 6, { fill: C.red, lw: 1.6 }); // マグネット
     p.rect(-66, 48, 30, 6, { fill: '#e9f6f0', lw: 1.2 }, 2); // メーカーのプレート（無地）
     cracks(p, dmg, 0, 32, 66, 22, 9);
+  } else if (k === 3) {
+    // 大きな土偶（横を向いて 寝そべっている。目だけ こっちを見ている）
+    p.ellipse(0, 30, 80, 28, { fill: '#c08a5a', lw: 3 });
+    p.circle(-62, 20, 22, { fill: '#c08a5a', lw: 3 });
+    p.ellipse(-68, 18, 9, 5, { fill: '#f1e4d0', lw: 2 });
+    p.ellipse(-54, 18, 9, 5, { fill: '#f1e4d0', lw: 2 });
+    p.line(-77, 18, -59, 18, { lw: 1.6 });
+    p.line(-63, 18, -45, 18, { lw: 1.6 });
+    for (let i = 0; i < 5; i++) p.poly([-40 + i * 22, 14, -30 + i * 22, 24, -40 + i * 22, 34], { stroke: '#8a5a32', lw: 1.6 }, false);
+    cracks(p, dmg, 0, 30, 70, 22, 9);
+  } else if (k === 4) {
+    // 恐竜の骨（組み立て中）：背骨とあばら。削るほど、骨がそろっていく
+    const n = 6 + Math.floor(dmg * 6);
+    p.line(-100, 20, 90, 14, { stroke: '#efe6d2', lw: 7 });
+    p.line(-100, 20, 90, 14, { lw: 1.6 });
+    for (let i = 0; i < n; i++) {
+      const bx = -80 + i * 14;
+      p.poly([bx, 18, bx - 6, 40, bx + 2, 50], { stroke: '#efe6d2', lw: 4.5 }, false);
+      p.poly([bx, 18, bx - 6, 40, bx + 2, 50], { lw: 1.2 }, false);
+    }
+    // 頭（大きい）
+    p.poly([90, 4, 126, -4, 134, 14, 118, 30, 92, 26], { fill: '#efe6d2', lw: 2.6 });
+    p.circle(112, 6, 4, { fill: INK, stroke: 'none' });
+    for (let i = 0; i < 4; i++) p.line(100 + i * 7, 26, 102 + i * 7, 32, { lw: 1.6 });
+    // しっぽの骨は まだ箱の中
+    p.rect(-128, 30, 26, 18, { fill: '#c9b48a', lw: 2 }, 2);
+  } else if (k === 5) {
+    // 地底ワニ（寝ているだけ）。削るほど 少しずつ 横にずれて 道があく
+    const sx = dmg * 40;
+    p.ellipse(sx, 30, 96, 20, { fill: '#5f8a5a', lw: 3 });
+    p.poly([sx + 80, 22, sx + 150, 30, sx + 80, 40], { fill: '#5f8a5a', lw: 2.6 });
+    p.ellipse(sx - 100, 28, 30, 14, { fill: '#6f9a6a', lw: 2.6 });
+    for (let i = 0; i < 6; i++) p.poly([sx - 60 + i * 24, 12, sx - 52 + i * 24, 4, sx - 44 + i * 24, 12], { fill: '#4f7a4a', lw: 1.6 });
+    // 寝ている目と、Zzz
+    p.ellipse(sx - 108, 22, 5, 1.6, { lw: 1.8 }, 0, 0, Math.PI);
+    const zt = (o.t * 0.6) % 1;
+    c.globalAlpha = 1 - zt;
+    c.font = '600 14px "Klee One", sans-serif';
+    c.fillStyle = '#e8f2f4';
+    c.fillText('Z', sx - 112 - zt * 6, 4 - zt * 24);
+    c.globalAlpha = 1;
   } else {
     // 水道局の人と水道管
     p.rect(-110, 22, 220, 22, { fill: '#7f9fbf', lw: 2.6 }, 6);

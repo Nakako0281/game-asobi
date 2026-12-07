@@ -103,7 +103,8 @@ export function stats(r: BotReport) {
   const NO = 1e5;
   const upTo = r.clearDay ?? r.days.length;
   const ds = r.days.slice(0, upTo);
-  const secs = ds.map((d) => d.secs).sort((a, b) => a - b);
+  // 第1章（M3）の範囲：クリアした日は、クリアした瞬間まで（その先は M4 の縄文の層で、M4 のテストが測る）
+  const secs = ds.map((d) => (r.clearDay === d.day && r.clearT != null ? Math.min(d.secs, r.clearT - d.playT) : d.secs)).sort((a, b) => a - b);
   const reach1 = r.reachDay[0] != null ? r.days[r.reachDay[0] - 1].playT + r.days[r.reachDay[0] - 1].secs : NO;
   // 岩盤を割るのに何日かかったか（着いた日から数えて、1 = その日のうちに割れた）
   const tries = [0, 1, 2].map((k) => (r.breakDay[k] != null && r.reachDay[k] != null ? r.breakDay[k] - r.reachDay[k] + 1 : 99));
@@ -195,4 +196,134 @@ export function loss(m: Measure) {
     0.5 * l(Math.max(m.holeOnly / m.clear, 1.1), 1.25) +
     0.5 * l(m.gardenShare, 0.3)
   );
+}
+
+// ---- M4：縄文・恐竜・地底湖（4〜6枚目の岩盤）の探索。最初の3つの地層（M3 のつまみ）は動かさない
+// 目標の根拠は docs/01_research.md §3（M4）
+
+export interface P4 {
+  F4: number;
+  F5: number;
+  F6: number;
+  J3: number;
+  J4: number;
+  J5: number;
+  K3: number;
+  K4: number;
+  K5: number;
+  boss4: number;
+  boss5: number;
+  boss6: number;
+  bMax: number;
+}
+
+export const RANGE4: Record<keyof P4, [number, number, boolean]> = {
+  F4: [1.5, 80, true],
+  F5: [1.5, 80, true],
+  F6: [1.5, 80, true],
+  J3: [1.2, 50, true],
+  J4: [1.2, 50, true],
+  J5: [1.2, 50, true],
+  K3: [1, 300, true],
+  K4: [1, 300, true],
+  K5: [1, 300, true],
+  boss4: [0.05, 500, true],
+  boss5: [0.05, 500, true],
+  boss6: [0.05, 500, true],
+  // 水筒の打ち止めは28で決め打ち：M3 の人が第1章クリアまでに買うのが26〜27。これより下げると、最初の30分が変わってしまう
+  bMax: [28, 28, false],
+};
+
+export const TARGET4 = {
+  seg: 900, // 新しい岩盤1枚ぶん（前の岩盤を割ってから、次を割るまで）の時間（秒）。10〜20分の真ん中
+  // 1日の長さ：水筒は第1章クリアのころ（約100秒）で止まる。M3 の目標（まん中90秒・最長150秒）は第1章まで。
+  // その先は「のびつづけない」ことが目標（M3 のクリア後は400秒）。いちばん長い日は、おにぎりを何度も取った日
+  runMed: 120,
+  runMax: 220,
+};
+
+const GAMMA = Math.log(BAL.curve.G[0]) / Math.log(BAL.curve.F[0]);
+
+export function apply4(p: P4) {
+  BAL.curve.F = [...BAL.curve.F.slice(0, 3), p.F4, p.F5, p.F6];
+  BAL.curve.G = BAL.curve.F.map((f) => f ** GAMMA);
+  BAL.curve.J = [...BAL.curve.J.slice(0, 2), p.J3, p.J4, p.J5, p.J5];
+  BAL.curve.K = [...BAL.curve.K.slice(0, 2), p.K3, p.K4, p.K5, p.K5];
+  buildStrata();
+  BAL.strata[3].bossMeters = p.boss4;
+  BAL.strata[4].bossMeters = p.boss5;
+  BAL.strata[5].bossMeters = p.boss6;
+  BAL.bottle.maxLv = Math.round(p.bMax);
+}
+
+/** 6枚目の岩盤まで遊んだ1人ぶんの数字（M4）。届かなかったら大きな値 */
+export function stats4(r: BotReport) {
+  const NO = 1e5;
+  const last = 5;
+  const upTo = r.breakDay[last] ?? r.days.length;
+  const ds = r.days.slice(0, upTo);
+  const secs = ds.map((d) => d.secs).sort((a, b) => a - b);
+  const seg = (k: number) => (r.breakT[k] != null && r.breakT[k - 1] != null ? r.breakT[k] - r.breakT[k - 1] : NO);
+  const tries = [3, 4, 5].map((k) => (r.breakDay[k] != null && r.reachDay[k] != null ? r.breakDay[k] - r.reachDay[k] + 1 : 99));
+  return {
+    seg4: seg(3),
+    seg5: seg(4),
+    seg6: seg(5),
+    total: r.breakT[last] ?? NO,
+    days: r.breakDay[last] ?? 999,
+    runMed: secs[Math.floor(secs.length / 2)],
+    runMax: secs[secs.length - 1],
+    record: ds.slice(1).filter((d) => d.newBest).length / Math.max(1, ds.length - 1),
+    buyDays: ds.filter((d) => d.buys.length > 0).length / Math.max(1, ds.length),
+    tryMax: Math.max(...tries),
+    firstTry: tries.filter((x) => x === 1).length,
+    ipm: itemsPerMin(r, upTo),
+    // 新しい岩盤の手ごたえ：はじめて割った日に、岩盤の前で過ごした秒数のうち いちばん短いもの（一瞬で割れると岩盤だと気づかない）
+    bossMin: Math.min(...[3, 4, 5].map((k) => r.bossSecs[k] ?? 0)),
+    gardenShare: ds.reduce((a, d) => a + d.garden, 0) / Math.max(1, ds.reduce((a, d) => a + d.garden + d.earned, 0)),
+  };
+}
+
+export type Stats4 = ReturnType<typeof stats4>;
+
+export function measure4(p: P4, others = true) {
+  apply4(p);
+  const seeds = [1, 2, 3];
+  const all = seeds.map((seed) => stats4(runBot({ press: NORMAL_PRESS, seed, stopAtBoss: 5, maxDays: 200 })));
+  const out = {} as Record<keyof Stats4, number>;
+  for (const key of Object.keys(all[0]) as (keyof Stats4)[]) out[key] = median(all, (x) => x[key]);
+  const other = (o: Parameters<typeof runBot>[0]) => median(seeds, (seed) => runBot({ ...o, seed, stopAtBoss: 5, maxDays: 300 }).breakT[5] ?? 1e5);
+  return {
+    ...out,
+    toolOnly: others ? other({ press: NORMAL_PRESS, policy: 'toolOnly' }) : 0,
+    cheapest: others ? other({ press: NORMAL_PRESS, policy: 'cheapest' }) : 0,
+    forecast: others ? other({ press: NORMAL_PRESS, policy: 'forecast' }) : 0,
+    idle: others ? other({ press: 0 }) : 0,
+  };
+}
+
+export type Measure4 = ReturnType<typeof measure4>;
+
+export function loss4(m: Measure4, others = true) {
+  const l = (a: number, b: number) => {
+    const v = Math.log(Math.max(1e-3, Math.min(a, 1e6)) / b);
+    return v * v;
+  };
+  const out = (v: number, lo: number, hi: number) => (v < lo ? l(v, lo) + 0.05 : v > hi ? l(v, hi) + 0.05 : 0);
+  let hard =
+    out(m.seg4, 600, 1200) +
+    out(m.seg5, 600, 1200) +
+    out(m.seg6, 600, 1200) +
+    out(m.runMed, 30, TARGET4.runMed) +
+    out(m.runMax, 0, TARGET4.runMax) +
+    out(m.record, 0.65, 0.95) +
+    out(m.buyDays, 0.9, 1) +
+    out(m.tryMax, 1, 3) +
+    out(m.firstTry, 0, 2) +
+    out(m.ipm, 15, 45) +
+    out(m.bossMin, 6, 1e9);
+  if (others)
+    hard +=
+      out(m.toolOnly / m.total, 1.15, 1e9) + out(m.cheapest / m.total, 0, 1.6) + out(m.forecast / m.total, 0, 1.2) + out(m.idle / m.total, 0, 2);
+  return 20 * hard + l(m.seg4, TARGET4.seg) + l(m.seg5, TARGET4.seg) + l(m.seg6, TARGET4.seg) + 2 * l(m.record, 0.8) + l(m.runMed, 90);
 }

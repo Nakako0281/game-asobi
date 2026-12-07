@@ -9,7 +9,9 @@ export const BAL = {
 
   // 体力（水筒）：掘っているあいだ毎秒1減る。0になったら その日はおしまい（ゲームオーバー。お金と強化は残る）
   // 体力 = base + perLv × Lv。強化の値段 = cost0 × costR^Lv。tierEvery Lv ごとに入れ物が大きくなる（見た目だけ）
-  bottle: { base: 19, perLv: 3, cost0: 90, costR: 1.66, tierEvery: 5 },
+  // M4：maxLv で打ち止め。1日は 約100秒（第1章クリアのころの長さ）で止まる。M3 は体力が伸びつづけ、クリア後は1日が400秒になっていた
+  //   28 は「M3 の人が第1章クリアまでに買う 26〜27 より上」：最初の30分は M3 のまま（下げると第1章の岩盤の手ごたえが変わる）
+  bottle: { base: 19, perLv: 3, cost0: 90, costR: 1.66, tierEvery: 5, maxLv: 28 },
 
   // 地層（ステージ）の硬さ H と土代 M のカーブを決めるつまみ。
   //   地層の中では、上端→下端で H が F 倍、M が G 倍になる
@@ -17,7 +19,20 @@ export const BAL = {
   //   次の地層に入ると H が J 倍、M が K 倍に一気に上がる（ノコギリ型：境目でまた硬くなる）
   //   M0 の反省：F を大きくして力の伸びに硬さを合わせると、何度強化しても「1振り数cm」のままで、強くなった実感がなかった
   //   値は tools/tune.ts の探索結果を丸めたもの（2026-12-05 M3：1日の挑戦と庭の設備こみで探し直し）
-  curve: { h0: 135, m0: 100, F: [28, 3.7, 6.5], G: [3.619, 1.657, 2.06], J: [3.75, 2.86, 2.86], K: [1.04, 49, 49], gInf: 1.004, qInf: 1.002 },
+  //   M4：縄文・恐竜・地底湖のぶん（4〜6番目）を tools/tune_m4.ts で探して足した。最初の3つ（M3 で好評だった約30分）は変えていない
+  //   G は F^0.386（M3 の探索で決まった gamma）
+  curve: {
+    h0: 135,
+    m0: 100,
+    // 4〜6番目（縄文・恐竜・地底湖）は M4 で tools/tune_m4.ts が探した値。G は F^0.386（M3 と同じ「硬さと土代の関係」）
+    F: [28, 3.7, 6.5, 4.5, 19, 8.5],
+    G: [3.619, 1.657, 2.06, 1.787, 3.116, 2.284],
+    J: [3.75, 2.86, 13.4, 1.8, 5.9, 5.9],
+    K: [1.04, 49, 28, 32, 101, 101],
+    // 底なしの最後の地層：endlessSpan m 掘るあいだに、硬さが gEnd 倍・土代が qEnd 倍（M3 の 1m あたり 1.004・1.002 を200m ぶん）
+    gEnd: 2.22,
+    qEnd: 1.49,
+  },
 
   // 地層の深さ。bottom に着くと岩盤ボス。bossMeters は「下端の硬さで何m ぶん」の耐久か
   // 硬さのカーブは地層の長さで割ってあるので、深さの数字は見た目だけを決める（1タップで数cm 進むくらい）
@@ -26,7 +41,11 @@ export const BAL = {
     { top: 0, bottom: 30, h0: 0, h1: 0, m0: 0, m1: 0, bossMeters: 0.45 },
     { top: 30, bottom: 100, h0: 0, h1: 0, m0: 0, m1: 0, bossMeters: 1.6 },
     { top: 100, bottom: 250, h0: 0, h1: 0, m0: 0, m1: 0, bossMeters: 110 },
-    { top: 250, bottom: Infinity, h0: 0, h1: 0, m0: 0, m1: 0, bossMeters: 0 },
+    // M4：縄文に岩盤を置き、恐竜・地底湖・地底人の町を足す（企画 docs/02 の地層案）。深さは見た目（画面は地層ごとの縮尺で描く）
+    { top: 250, bottom: 400, h0: 0, h1: 0, m0: 0, m1: 0, bossMeters: 30 },
+    { top: 400, bottom: 1000, h0: 0, h1: 0, m0: 0, m1: 0, bossMeters: 195 },
+    { top: 1000, bottom: 3000, h0: 0, h1: 0, m0: 0, m1: 0, bossMeters: 175 },
+    { top: 3000, bottom: Infinity, h0: 0, h1: 0, m0: 0, m1: 0, bossMeters: 0 },
   ] as Stratum[],
 
   // 掘り方。堀田さんは放っておいても掘る（autoSwing 回/秒）。画面を押している間は「ふんばり」で boostSwing 回/秒
@@ -57,6 +76,9 @@ export const BAL = {
     costR: 1.23,
     tierEvery: 5,
     tierMult: 2,
+    // M4：Lv25 で打ち止め。稼ぎは「大物がある深さ」の土代で決まるので、深い地層では Lv を上げても ほぼ何も増えない
+    //   いちばん安い物から買う人が、効かない設備にお金を注ぎつづける罠になっていた（Bot：6枚目まで 1.7倍 おそい）。深い地層の設備は M5
+    maxLv: 25,
   },
 
   // 岩盤ボス。制限時間はない（その日の体力がそのまま制限時間）。割るまでのあいだ体力は減る
@@ -66,13 +88,20 @@ export const BAL = {
 
   // 出土品（ランダム報酬）。「掘った距離」で出る → 速く掘れるほどザクザク出る
   // M0 の反省：時間で出していたので、強くなっても出る数が増えなかった
-  // spacing: 次の出土品までの距離（地層の長さに対する割合。最後の地層は 200m として計算）
+  // spacing: 次の出土品までの距離（地層の長さに対する割合。最後の地層は endlessSpan m として計算）
+  // M4：passed … 岩盤を割って通りすぎた地層では、出土品の間隔が passed 倍（町内会が埋め戻すのは同じ土で、中の物はもう佐藤さんに売った）
+  //   M3 では毎朝 上の地層を高速で掘りぬけるたびに出土品が大量に出て、1分に111個（1つ1つがうれしくない：docs/lessons.md）
+  //   価値は間隔に比例するので、稼ぎの合計は変わらない。新しい物は、いま掘っている地層（いちばん下）に集まる
+  // ahead … 先に見えている出土品の数（M3 は3個。プレイテスト「10個くらい見えると、下にもっといい物があると思える」）
   // value: 価値 = その深さの土代 × 平均間隔 × 倍率（中身はばらつかせる：報酬予測誤差）
   //   平均すると、出土品の稼ぎは土代と同じくらい。運で進み方が大きく変わらないように、伝説でも土代12回ぶんまで
   //   M1：最初の出土品は 8cm（すぐ1個目が出る）。間隔は地層の長さの 0.4〜1%（地層1なら 12〜30cm）
   items: {
     first: 0.08,
-    spacing: [0.004, 0.01],
+    spacing: [0.009, 0.022],
+    passed: 6,
+    ahead: 10,
+    endlessSpan: 7000,
     jitter: 0.25,
     rarities: [
       { weight: 70, value: 0.6 }, // ふつう
@@ -110,8 +139,10 @@ export const FACILITY_IDS: FacilityId[] = ['well', 'onsen', 'oil', 'museum'];
 
 /** 地層の数 */
 export const STRATA_COUNT = BAL.strata.length;
-/** 岩盤ボスがいる最後の地層（ここを越えると M0 クリア） */
-export const LAST_BOSS_STRATUM = 2;
+/** 区切りの岩盤：これを はじめて割ると、ひと区切りの画面（共有できる）。M3 のクリア（3枚目）と、M4 の6枚目 */
+export const CHAPTER_BOSSES = [2, 5];
+/** 岩盤がある地層の数（最後の地層は底なし） */
+export const BOSS_COUNT = BAL.strata.filter((st) => isFinite(st.bottom)).length;
 
 export interface Stratum {
   top: number;
@@ -126,7 +157,7 @@ export interface Stratum {
 /** 地層 k の、1m あたりの硬さと土代の伸び率（対数） */
 function growth(k: number): { lnG: number; lnQ: number } {
   const st = BAL.strata[k];
-  if (!isFinite(st.bottom)) return { lnG: Math.log(BAL.curve.gInf), lnQ: Math.log(BAL.curve.qInf) };
+  if (!isFinite(st.bottom)) return { lnG: Math.log(BAL.curve.gEnd) / BAL.items.endlessSpan, lnQ: Math.log(BAL.curve.qEnd) / BAL.items.endlessSpan };
   const span = st.bottom - st.top;
   return { lnG: Math.log(st.h1 / st.h0) / span, lnQ: Math.log(st.m1 / st.m0) / span };
 }
@@ -202,7 +233,7 @@ export function pochiDps(lv: number): number {
 
 /** 水筒の体力（秒） */
 export function bottleSecs(lv: number): number {
-  return BAL.bottle.base + BAL.bottle.perLv * lv;
+  return BAL.bottle.base + BAL.bottle.perLv * Math.min(lv, BAL.bottle.maxLv);
 }
 
 export function bottleTier(lv: number): number {
@@ -236,6 +267,7 @@ export function facilityIncome(id: FacilityId, lv: number): number {
 /** 設備 id を Lv → Lv+1 にする値段 */
 export function facilityCost(id: FacilityId, lv: number): number {
   const g = BAL.garden;
+  if (lv >= g.maxLv) return Infinity;
   return facilityBase(id) * g.costMeters * Math.pow(g.costR, lv);
 }
 
@@ -245,7 +277,7 @@ export function upgradeCost(kind: UpgradeKind, lv: number): number {
     case 'tool':
       return BAL.tool.cost0 * Math.pow(BAL.tool.costR, lv - 1);
     case 'bottle':
-      return BAL.bottle.cost0 * Math.pow(BAL.bottle.costR, lv);
+      return lv >= BAL.bottle.maxLv ? Infinity : BAL.bottle.cost0 * Math.pow(BAL.bottle.costR, lv);
     case 'pochi':
       return BAL.pochi.cost0 * Math.pow(BAL.pochi.costR, lv);
   }
@@ -257,9 +289,13 @@ export function bossHp(k: number): number {
   return hardness(s.bottom, k) * s.bossMeters;
 }
 
-/** 地層 k の出土品の平均間隔（m） */
-export function itemSpacingMean(k: number): number {
+/** 地層 k の長さ（底なしの地層は endlessSpan として数える） */
+export function stratumSpan(k: number): number {
   const st = BAL.strata[k];
-  const span = isFinite(st.bottom) ? st.bottom - st.top : 200;
-  return (span * (BAL.items.spacing[0] + BAL.items.spacing[1])) / 2;
+  return isFinite(st.bottom) ? st.bottom - st.top : BAL.items.endlessSpan;
+}
+
+/** 地層 k の出土品の平均間隔（m）。passed = 岩盤を割って通りすぎた地層 */
+export function itemSpacingMean(k: number, passed = false): number {
+  return ((stratumSpan(k) * (BAL.items.spacing[0] + BAL.items.spacing[1])) / 2) * (passed ? BAL.items.passed : 1);
 }
