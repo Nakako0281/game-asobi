@@ -29,9 +29,9 @@ describe('M4：新しい地層（縄文・恐竜・地底湖）', () => {
     expect(med((x) => x.runMax)).toBeLessThanOrEqual(TARGET4.runMax);
   });
 
-  it('6枚目まで、最高記録を更新できる日は65〜95%、9割以上の日で何か買える', () => {
+  it('6枚目まで、最高記録を更新できる日は65%以上、9割以上の日で何か買える', () => {
+    // M5：上限（95%）は外した。M4.1 の進化で毎日きのうより強いので、毎日更新できる。「できなかった」は岩盤（2日以上かかる岩盤）が受けもつ
     expect(med((x) => x.record)).toBeGreaterThanOrEqual(0.65);
-    expect(med((x) => x.record)).toBeLessThanOrEqual(0.95);
     expect(med((x) => x.buyDays)).toBeGreaterThanOrEqual(0.9);
   });
 

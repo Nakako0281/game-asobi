@@ -33,12 +33,16 @@ describe('M4.1：堀田さんの進化', () => {
     expect(kakeraDepth(0)).toBeGreaterThan(BAL.strata[BAL.evo.fromStratum].top);
   });
 
-  it('かけらは地層ごとに決まった数、深い順に並ぶ', () => {
+  it('かけらは地層ごとに決まった数、深い順に並ぶ。M5：前半に3個、のこりは岩盤の中（割ったときに出る）', () => {
     for (let i = 1; i < 40; i++) expect(kakeraDepth(i)).toBeGreaterThan(kakeraDepth(i - 1));
     const k = BAL.evo.fromStratum;
-    const inK = [...Array(40).keys()].map(kakeraDepth).filter((d) => d >= BAL.strata[k].top && d < BAL.strata[k].bottom);
-    expect(inK.length).toBe(BAL.evo.perStratum);
-    expect(stratumSpan(k)).toBeGreaterThan(0);
+    const st = BAL.strata[k];
+    const all = [...Array(40).keys()].map(kakeraDepth);
+    const inK = all.filter((d) => d >= st.top && d < st.bottom);
+    const inBoss = all.filter((d) => d > st.bottom && d < st.bottom + 1e-3);
+    expect(inK.length + inBoss.length).toBe(BAL.evo.perStratum);
+    expect(inK.length).toBe(BAL.evo.need);
+    expect(Math.max(...inK)).toBeLessThan(st.top + stratumSpan(k) / 2);
   });
 
   it('進化：かけらとお金が減り、掘る力が mult 倍。あしたの予想も深くなる', () => {

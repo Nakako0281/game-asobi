@@ -8,7 +8,7 @@ import { STRATA } from '../src/data/strata';
 import { meters } from '../src/format';
 import { SAVE_VERSION, migrate, newState } from '../src/logic';
 import { NORMAL_PRESS, median, runBot } from '../tools/bot';
-import { M5_LAST, TARGET4, stats5 } from '../tools/tune_core';
+import { M5_LAST, TARGET4, TARGET5, stats5 } from '../tools/tune_core';
 
 const seeds = [1, 2, 3];
 const runs = seeds.map((seed) => runBot({ press: NORMAL_PRESS, seed, stopAtBoss: M5_LAST, maxDays: 400 }));
@@ -26,19 +26,18 @@ describe('M5：地球の裏側まで', () => {
     }
   });
 
-  it('6枚目のあと、1日の長さは まん中で120秒まで、いちばん長い日でも220秒まで（のびつづけない）', () => {
+  it('6枚目のあと、1日の長さは まん中で140秒まで、いちばん長い日でも220秒まで（水筒の打ち止め＋おにぎりで止まり、のびつづけない）', () => {
     expect(med((x) => x.runMed)).toBeGreaterThanOrEqual(30);
-    expect(med((x) => x.runMed)).toBeLessThanOrEqual(TARGET4.runMed);
+    expect(med((x) => x.runMed)).toBeLessThanOrEqual(TARGET5.runMed);
     expect(med((x) => x.runMax)).toBeLessThanOrEqual(TARGET4.runMax);
   });
 
-  it('最高記録を更新できる日は65〜95%、9割以上の日で何か買える', () => {
+  it('最高記録を更新できる日は65%以上（進化で毎日強いので上限はない。「できなかった」は岩盤が受けもつ）、9割以上の日で何か買える', () => {
     expect(med((x) => x.record)).toBeGreaterThanOrEqual(0.65);
-    expect(med((x) => x.record)).toBeLessThanOrEqual(0.95);
     expect(med((x) => x.buyDays)).toBeGreaterThanOrEqual(0.9);
   });
 
-  it('岩盤は、割る日に6秒以上 向き合い、着いた日に割れるのは4枚のうち2枚まで、どれも3日以内に割れる', () => {
+  it('岩盤は、割る日に6秒以上 向き合い、着いた日に割れるのは4枚のうち2枚まで（2枚以上は「きょうは割れなかった」がある）、どれも3日以内に割れる', () => {
     expect(med((x) => x.bossMin)).toBeGreaterThanOrEqual(6);
     expect(med((x) => x.firstTry)).toBeLessThanOrEqual(2);
     expect(med((x) => x.tryMax)).toBeLessThanOrEqual(3);
@@ -61,6 +60,10 @@ describe('M5：地球の裏側まで', () => {
     expect(STRATA[M5_LAST].boss).not.toBeNull();
     expect(STRATA[M5_LAST + 1].boss).toBeNull();
     for (const r of runs) expect(r.breakDay[M5_LAST]).not.toBeUndefined();
+  });
+
+  it('さいごの岩盤（地球の裏側）は、2日以内に割れる（終わりの前で 長く待たせない。ピーク・エンド）', () => {
+    for (const r of runs) expect(r.breakDay[M5_LAST]! - r.reachDay[M5_LAST]! + 1).toBeLessThanOrEqual(2);
   });
 
   it('貫通したあとも、空（ブラジル側）を掘りつづけられる（記録がのびる）', () => {
