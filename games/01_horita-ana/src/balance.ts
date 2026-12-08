@@ -354,6 +354,17 @@ export function kakeraDepth(i: number): number {
   return f >= 1 ? st.bottom + stratumSpan(k + 1) * 1e-9 * (i + 1) : st.top + stratumSpan(k) * f;
 }
 
+/** i 番目の光るかけらが属する地層（岩盤の中のかけらは、その岩盤の地層） */
+export function kakeraStratum(i: number): number {
+  const e = BAL.evo;
+  let k = e.fromStratum;
+  while (k < BAL.strata.length - 1 && i >= e.perStratum) {
+    i -= e.perStratum;
+    k++;
+  }
+  return k;
+}
+
 /** 進化の値段（最高記録の深さの土代 priceMeters m ぶん） */
 export function evoPrice(best: number): number {
   const k = Math.max(0, stratumAt(best));

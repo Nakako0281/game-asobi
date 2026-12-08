@@ -636,7 +636,18 @@ export class Game {
         this.sfx.sparkle();
         this.sfx.item(3);
         this.flash = Math.max(this.flash, 0.25);
-        this.banners.unshift({ title: `${kakeraName(e.k)}を 見つけた！`, sub: e.n >= need ? `光るかけら ${e.n}/${need}　縁側で 進化できる` : `光るかけら ${e.n}/${need}`, col: '#3a9ab0' });
+        // M5：岩盤を割ると 中から3個まとめて出るので、続けて出た分は1枚の帯にまとめる
+        const sub = e.n >= need ? `光るかけら ${e.n}/${need}　縁側で 進化できる` : `光るかけら ${e.n}/${need}`;
+        //   岩盤の中のかけらは「割った！」のあとに出す（後ろに並べる）。ふつうのかけらは すぐ出す（前に入れる）
+        const fromBoss = this.banners.some((b) => b.title.endsWith('を 割った！'));
+        const same = (b?: { title: string; col: string }) => b && b.col === '#3a9ab0' && b.title.startsWith(kakeraName(e.k));
+        const top = fromBoss ? this.banners[this.banners.length - 1] : this.banners[0];
+        if (top && same(top)) {
+          const m = /×(\d+)/.exec(top.title);
+          top.title = `${kakeraName(e.k)} ×${(m ? Number(m[1]) : 1) + 1}！`;
+          top.sub = sub;
+        } else if (fromBoss) this.banners.push({ title: `${kakeraName(e.k)}を 見つけた！`, sub, col: '#3a9ab0' });
+        else this.banners.unshift({ title: `${kakeraName(e.k)}を 見つけた！`, sub, col: '#3a9ab0' });
         this.heroSay = { text: '……光ってる', life: 2 };
         for (let i = 0; i < 30; i++)
           this.particles.push({ x: L.heroX + rnd(-40, 40), y: L.heroY + rnd(0, 20), vx: rnd(-200, 200), vy: rnd(-380, -100), life: rnd(0.6, 1.1), max: 1.1, col: pick(['#9fe8f0', '#ffffff', '#fff3b0']), r: rnd(2, 4) });
@@ -1125,7 +1136,8 @@ export class Game {
       const nd = kakeraDepth(s.kakeraGot);
       const gapV = vDepth(nd) - vNow;
       if (yOf(nd) > L.sceneB - 10 && gapV < 40 && s.depth >= BAL.strata[BAL.evo.fromStratum].top) {
-        const label = `↓ 光るかけら あと ${smallMeters(nd - s.depth)}`;
+        const inBoss = this.kakeraInBoss();
+        const label = inBoss > 0 && nd > BAL.strata[s.stratum].bottom ? `↓ 岩盤の中に 光るかけら ×${inBoss}` : `↓ 光るかけら あと ${smallMeters(nd - s.depth)}`;
         const lw = this.measure(label, 11) + 16;
         const ly = L.sceneB - 16;
         p.rect(W / 2 - lw / 2, ly - 10, lw, 20, { fill: 'rgba(30,60,70,0.75)', stroke: '#9fe8f0', lw: 1.6 }, 9);
@@ -1316,6 +1328,19 @@ export class Game {
     }
   }
 
+  /** いまの地層の岩盤の中にある、まだ拾っていない光るかけらの数（M5：割ったときに出る） */
+  private kakeraInBoss(): number {
+    const s = this.s;
+    const bottom = BAL.strata[s.stratum].bottom;
+    if (!isFinite(bottom)) return 0;
+    let n = 0;
+    for (let i = s.kakeraGot; i < s.kakeraGot + BAL.evo.perStratum; i++) {
+      const d = kakeraDepth(i);
+      if (d > bottom && d < bottom + 1e-3) n++;
+    }
+    return n;
+  }
+
   /** 地面の下の帯（出土品カード、岩盤のバー、ヒント） */
   private drawFloorUi() {
     const L = this.L;
@@ -1331,6 +1356,15 @@ export class Game {
       const fr = Math.max(0, s.bossHp / s.bossMax);
       this.text(b.name, 24, y + 9, 15, INK);
       this.text(`のこり ${Math.max(1, Math.ceil(fr * 100))}%`, W - 24, y + 9, 15, INK, 'right');
+      // M5：岩盤の中の光るかけら（割ると出る）。名前の右に、光る石と数
+      const inBoss = this.kakeraInBoss();
+      if (inBoss > 0) {
+        const kx = 24 + this.measure(b.name, 15) + 16;
+        const pulse = 0.5 + 0.5 * Math.sin(this.time * 2.5);
+        p.circle(kx, y + 9, 9 + pulse * 2, { fill: `rgba(150,235,245,${0.35 + pulse * 0.2})`, stroke: 'none' });
+        p.poly([kx, y + 2, kx + 5, y + 8, kx + 2, y + 16, kx - 4, y + 14, kx - 5, y + 7], { fill: '#9fe8f0', lw: 1.6 });
+        this.text(`×${inBoss}`, kx + 9, y + 10, 12, '#2a7f8a');
+      }
       p.rect(24, y + 22, W - 48, 14, { fill: '#e6dccb', lw: 2 }, 6);
       if (fr > 0) p.rect(24, y + 22, (W - 48) * fr, 14, { fill: '#d9534a', lw: 2 }, 6);
       this.text(b.hpLabel, 30, y + 29, 10, '#fff');

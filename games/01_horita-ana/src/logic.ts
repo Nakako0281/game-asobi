@@ -34,6 +34,7 @@ import {
   evoMult,
   evoPrice,
   kakeraDepth,
+  kakeraStratum,
 } from './balance';
 import { STRATA } from './data/strata';
 
@@ -416,9 +417,10 @@ function applyPower(s: State, power: number, src: 'hero' | 'pochi') {
   emit(s, { t: 'dig', meters: m, money, src });
   // 光るかけら（決まった深さ。はじめて通ったときだけ）
   while (s.depth >= kakeraDepth(s.kakeraGot)) {
+    const kk = kakeraStratum(s.kakeraGot);
     s.kakeraGot++;
     s.kakera++;
-    emit(s, { t: 'kakera', n: s.kakera, k });
+    emit(s, { t: 'kakera', n: s.kakera, k: kk });
   }
   // 大物を掘り当てる（決まった深さ。はじめて通ったときだけ）
   for (const f of BAL.garden.facilities)
