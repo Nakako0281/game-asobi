@@ -2,6 +2,7 @@
 // tools/images.cjs がこのページを開き、window.__promo から PNG を受け取って site/assets/horita/ に書き出す
 // （画像ファイルは使わず、すべてコードで描く。書き出した PNG は、この描画の結果）
 // 豆腐（games/02_tofu/src/promo.ts）と同じ作り
+import { emptyGarden } from './balance';
 import { STRATA } from './data/strata';
 import { drawHorita, drawPochi } from './render/chars';
 import { drawGarden } from './render/garden';
@@ -133,7 +134,7 @@ function card(): string {
   const dx = UW - 390;
   ctx.save();
   ctx.translate(dx, 0);
-  drawGarden(p, gy, { house: 1, garden: { onsen: 6, museum: 0, oil: 11, well: 0 }, t: 0.4 });
+  drawGarden(p, gy, { house: 1, garden: { ...emptyGarden(), onsen: 6, oil: 11 }, t: 0.4 });
   // 掘った土の山
   p.ellipse(276, gy - 2, 55, 62, { fill: STRATA[0].dark, lw: 2.2 }, 0, Math.PI, Math.PI * 2);
   // たて坑となわばしご

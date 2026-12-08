@@ -10,12 +10,28 @@ export interface GardenLook {
   t: number;
   /** 建てた直後に揺れる設備 */
   bump?: Partial<Record<FacilityId, number>>;
+  /** 家だけをさらに縮める（家が塔になっても、設備は小さくしない：M5.1） */
+  houseScale?: number;
 }
 
 const tierOf = (lv: number) => Math.min(3, Math.floor(lv / 5));
 
 /** 設備の位置（家とたて坑をよけた、奥のほう） */
-export const FACILITY_X: Record<FacilityId, number> = { onsen: 150, museum: 250, oil: 352, well: 352 };
+export const FACILITY_X: Record<FacilityId, number> = {
+  onsen: 150,
+  museum: 250,
+  oil: 352,
+  well: 352,
+  // M5.1：深い地層の設備は、穴の壁の中（掘り当てた深さ）に建つ。庭には道しるべの立て札だけ（夜の「+○円」はそこから出る）
+  dino: 296,
+  water: 296,
+  inn: 296,
+  manju: 296,
+  geo: 296,
+  brazil: 296,
+};
+
+const DEEP: FacilityId[] = ['dino', 'water', 'inn', 'manju', 'geo', 'brazil'];
 
 export function drawGarden(p: Pen, gy: number, o: GardenLook) {
   const c = p.ctx;
@@ -99,7 +115,16 @@ export function drawGarden(p: Pen, gy: number, o: GardenLook) {
     textTiny(c, '♨', x + rw / 2 - 2, top - 10, '#c0563a');
   }
   // ---- 家（左手前）。段階で増築される
-  drawHouse(p, gy, o.house);
+  if (o.houseScale && o.houseScale < 1) {
+    c.save();
+    c.translate(0, gy);
+    c.scale(o.houseScale, o.houseScale);
+    c.translate(0, -gy);
+    drawHouse(p, gy, o.house);
+    c.restore();
+  } else drawHouse(p, gy, o.house);
+  // ---- 手前：深い地層への道しるべ（M5.1）
+  if (DEEP.some((id) => g[id] > 0)) drawSignpost(p, gy, g, bump);
   // ---- 手前：井戸（またはスイカ屋）
   if (g.well > 0) {
     const tr = tierOf(g.well);
@@ -122,8 +147,124 @@ export function drawGarden(p: Pen, gy: number, o: GardenLook) {
   }
 }
 
-function textTiny(c: CanvasRenderingContext2D, s: string, x: number, y: number, col = INK) {
-  c.font = '600 10px "Klee One", sans-serif';
+/** 深い地層の設備の名前（立て札・壁の看板に出す、短い呼び名） */
+export const DEEP_SHORT: Partial<Record<FacilityId, string>> = {
+  dino: 'ザウルスパーク',
+  water: '天然水',
+  inn: '民宿ほった',
+  manju: 'まんじゅう工場',
+  geo: '堀田電力',
+  brazil: 'ブラジル支店',
+};
+
+/**
+ * 深い地層の設備の絵（M5.1）。原点が地面。大きさは庭の設備と同じくらいの単位で描くので、呼ぶ側で縮める
+ * 設備は、大物を掘り当てた深さ（穴の壁の中）に建つ。毎朝 通りすぎるときに見える（景色が変わらない区間の目印）
+ */
+export function drawDeepFacility(p: Pen, id: FacilityId, tr: number, t: number) {
+  const c = p.ctx;
+  switch (id) {
+    // 堀田電力：冷却塔（湯気）と鉄塔。段階で塔が増える
+    case 'geo': {
+      for (let i = 0; i <= Math.min(2, tr); i++) {
+        const x = -26 + i * 30;
+        p.poly([x - 18, 0, x - 12, -40, x - 14, -70, x + 14, -70, x + 12, -40, x + 18, 0], { fill: '#e6e2da', lw: 2.4 });
+        const ph = (t * 0.4 + i * 0.3) % 1;
+        c.globalAlpha = 0.7 * (1 - ph);
+        p.ellipse(x + Math.sin(ph * 5) * 4, -80 - ph * 40, 12 + ph * 12, 8 + ph * 6, { fill: '#ffffff', stroke: 'none' });
+        c.globalAlpha = 1;
+      }
+      p.rect(-50, -97, 64, 16, { fill: '#fff8e8', lw: 1.8 }, 2);
+      textTiny(c, '堀田電力', -18, -89, INK, 15);
+      break;
+    }
+    // ザウルスパーク：首の長い恐竜（像）。段階で小さい恐竜が増え、看板がつく
+    case 'dino': {
+      const dino = (x: number, s: number) => {
+        c.save();
+        c.translate(x, 0);
+        c.scale(s, s);
+        p.ellipse(0, -22, 30, 16, { fill: '#7fb56a', lw: 2.4 });
+        p.poly([18, -30, 34, -70, 40, -96, 52, -98, 54, -90, 44, -86, 32, -40, 26, -24], { fill: '#7fb56a', lw: 2.4 });
+        p.poly([-26, -20, -60, -10, -28, -10], { fill: '#7fb56a', lw: 2.2 });
+        for (const lx of [-16, -4, 10, 20]) p.rect(lx - 4, -12, 8, 12, { fill: '#6aa357', lw: 2 }, 2);
+        p.circle(48, -93, 1.8, { fill: '#2a2a2a', stroke: 'none' });
+        c.restore();
+      };
+      dino(0, 1);
+      if (tr >= 1) dino(-50, 0.55);
+      if (tr >= 3) dino(54, 0.5);
+      if (tr >= 2) {
+        p.rect(-54, -65, 68, 16, { fill: '#fff8e8', lw: 1.8 }, 2);
+        textTiny(c, 'ザウルス', -20, -57, INK, 15);
+      }
+      break;
+    }
+    // 天然水：水のタンク（段階で数が増える）
+    case 'water': {
+      for (let i = 0; i <= Math.min(2, tr); i++) {
+        const x = -i * 22;
+        p.rect(x - 13, -52, 26, 50, { fill: '#cfeaf5', lw: 2.2 }, 6);
+        p.ellipse(x, -52, 13, 4, { fill: '#e8f6fb', lw: 2 });
+        p.line(x - 13, -30, x + 13, -30, { stroke: '#6aa6d8', lw: 2 });
+      }
+      textTiny(c, '天然水', 0, -40, '#3f6fb0', 15);
+      break;
+    }
+    // 民宿ほった：地底人むけ（入口が低い）。のれんは紫
+    case 'inn': {
+      const w = 50 + tr * 8;
+      p.rect(-w / 2, -34, w, 32, { fill: '#e7dcf0', lw: 2.2 });
+      p.poly([-w / 2 - 6, -34, 0, -56 - tr * 3, w / 2 + 6, -34], { fill: '#6a5a8a', lw: 2.2 });
+      p.rect(-9, -22, 18, 20, { fill: '#8a6ab0', lw: 1.8 }, 2);
+      p.rect(-40, -75 - tr * 3, 80, 16, { fill: '#fff8e8', lw: 1.8 }, 2);
+      textTiny(c, '民宿ほった', 0, -67 - tr * 3, INK, 15);
+      break;
+    }
+    // まんじゅう工場：のこぎり屋根と煙突（湯気が出る）
+    case 'manju': {
+      const n = 2 + Math.min(2, tr);
+      for (let i = 0; i < n; i++) p.poly([-30 + i * 18, -30, -30 + i * 18, -46, -12 + i * 18, -30], { fill: '#d9c9b0', lw: 2 });
+      p.rect(-32, -30, 18 * n + 4, 28, { fill: '#efe4cf', lw: 2.2 });
+      p.rect(-38, -70, 10, 66, { fill: '#b9b3a6', lw: 2 });
+      const ph = (t * 0.5) % 1;
+      c.globalAlpha = 0.75 * (1 - ph);
+      p.ellipse(-33, -78 - ph * 34, 8 + ph * 10, 6 + ph * 6, { fill: '#ffffff', stroke: 'none' });
+      c.globalAlpha = 1;
+      p.circle(-4 + 9 * n, -16, 7, { fill: '#f3e3c2', lw: 1.8 });
+      textTiny(c, 'まんじゅう', -14 + 9 * n, -38, INK, 15);
+      break;
+    }
+    // ブラジル支店：小さな事務所とヤシの木
+    case 'brazil': {
+      const h = 34 + tr * 10;
+      p.rect(-18, -h, 30, h - 2, { fill: '#f6efe0', lw: 2.2 });
+      for (let i = 0; i < 1 + tr; i++) p.rect(-12, -h + 6 + i * 10, 18, 6, { fill: '#cfeaf5', lw: 1.2 }, 1);
+      p.line(22, -2, 26, -54, { stroke: '#9a6a3c', lw: 4 });
+      for (const a of [-2.6, -1.9, -1.2, -0.5]) p.line(26, -54, 26 + Math.cos(a) * 22, -54 + Math.sin(a) * 10 + 8, { stroke: '#5aa36b', lw: 4 });
+      p.rect(-50, -h - 17, 94, 16, { fill: '#5aa36b', lw: 1.8 }, 2);
+      textTiny(c, 'ブラジル支店', -3, -h - 9, '#fff8a0', 15);
+      break;
+    }
+  }
+}
+
+/** 庭の立て札：深い地層の設備への道しるべ（建てた設備の数だけ板が増える。上から浅い順） */
+function drawSignpost(p: Pen, gy: number, g: Record<FacilityId, number>, bump: (id: FacilityId) => number) {
+  const c = p.ctx;
+  const built = DEEP.filter((id) => g[id] > 0);
+  const x = FACILITY_X.dino;
+  const topY = gy - 30 - built.length * 17;
+  p.line(x, gy - 4, x, topY - 6, { stroke: C.woodDark, lw: 3.5 });
+  built.forEach((id, i) => {
+    const y = topY + 8 + i * 17 + bump(id);
+    p.poly([x - 44, y - 7, x + 38, y - 7, x + 46, y, x + 38, y + 7, x - 44, y + 7], { fill: '#f6ead0', lw: 1.8 });
+    textTiny(c, `↓ ${DEEP_SHORT[id]}`, x, y + 0.5, INK, 9.5);
+  });
+}
+
+function textTiny(c: CanvasRenderingContext2D, s: string, x: number, y: number, col = INK, size = 10) {
+  c.font = `600 ${size}px "Klee One", sans-serif`;
   c.textAlign = 'center';
   c.textBaseline = 'middle';
   c.fillStyle = col;

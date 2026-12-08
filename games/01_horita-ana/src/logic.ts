@@ -14,6 +14,7 @@ import {
   BOSS_COUNT,
   CHAPTER_BOSSES,
   type UpgradeKind,
+  emptyGarden,
   facilityCost,
   facilityIncome,
   facilityTier,
@@ -150,6 +151,9 @@ export interface State {
   boostUntil: number;
   swingAcc: number;
   lastSwing: number;
+  /** M5.1：前の出土品が出た時刻（その日の秒）と、出土品の価値として払いおわった距離（いちばん下の地層。出土品の底に使う） */
+  itemT: number;
+  itemDug: number;
   nextItems: Buried[]; // 次の出土品（近い順に BAL.items.ahead 個。画面に「埋まっている何か」として見せる）
   mapItems: number; // M3 の名残（使わない。M4 から宝の地図は、先に見えている出土品の格を上げる）
   todaySwings: number;
@@ -160,7 +164,7 @@ export interface State {
   events: GameEvent[];
 }
 
-export const SAVE_VERSION = 7;
+export const SAVE_VERSION = 8;
 
 export function newState(seed = 12345): State {
   const s: State = {
@@ -175,7 +179,7 @@ export function newState(seed = 12345): State {
     pochiLv: 0,
     freeToolUsed: false,
     pochiUnlocked: false,
-    garden: { well: 0, onsen: 0, oil: 0, museum: 0 },
+    garden: emptyGarden(),
     found: [],
     passRecord: [],
     broken: 0,
@@ -210,6 +214,8 @@ export function newState(seed = 12345): State {
     boostUntil: 0,
     swingAcc: 0,
     lastSwing: -99,
+    itemT: 0,
+    itemDug: 0,
     nextItems: [],
     mapItems: 0,
     todaySwings: 0,
@@ -226,9 +232,10 @@ export function newState(seed = 12345): State {
 /** 古いセーブを今の形にする。M3（v4）はそのまま引き継ぐ。M1・M2 は図鑑だけ（遊び方が変わったので、強化は最初から）。読めなければ null */
 export function migrate(raw: Record<string, unknown>): State | null {
   if (raw.v === SAVE_VERSION) return raw as unknown as State;
-  if (raw.v === 6) return fromM41(raw as unknown as State);
-  if (raw.v === 5) return fromM41(fromM4(raw as unknown as State));
-  if (raw.v === 4) return fromM41(fromM4(fromM3(raw as unknown as State)));
+  if (raw.v === 7) return fromM5(raw as unknown as State);
+  if (raw.v === 6) return fromM5(fromM41(raw as unknown as State));
+  if (raw.v === 5) return fromM5(fromM41(fromM4(raw as unknown as State)));
+  if (raw.v === 4) return fromM5(fromM41(fromM4(fromM3(raw as unknown as State))));
   let zukan: Record<string, number> | undefined;
   if (raw.v === 3) zukan = (raw.meta as { zukan?: Record<string, number> } | undefined)?.zukan;
   else if (raw.v === 2) zukan = raw.found as Record<string, number> | undefined;
@@ -441,12 +448,33 @@ function applyPower(s: State, power: number, src: 'hero' | 'pochi') {
   }
 }
 
+/**
+ * M5（v7）→ M5.1：深い地層の設備は Lv0 で足す。もう通りすぎた深さの大物は、次に通ったときに掘り当てる（あしたの朝、つぎつぎに見つかる）
+ */
+function fromM5(s: State): State {
+  s.v = SAVE_VERSION;
+  s.garden = { ...emptyGarden(), ...s.garden };
+  s.itemT = s.dayT ?? 0;
+  s.itemDug = s.dug ?? 0;
+  return s;
+}
+
+/** 出土品の底がある場所：まだ割っていない いちばん下の地層（M5.1。第1章はのぞく） */
+function floorZone(s: State): boolean {
+  return s.stratum >= BAL.items.floor.from && s.stratum >= s.broken;
+}
+
 function advanceDug(s: State, m: number) {
   s.dug += m;
   let n = 0;
   while (s.nextItems.length && s.dug >= s.nextItems[0].at) {
     const it = s.nextItems.shift()!;
-    spawnItem(s, it.r);
+    // いちばん下の地層（縄文から）：価値は「前の出土品から この出土品までの距離」。底の出土品と合わせて、1m あたりの稼ぎを保つ
+    if (floorZone(s)) {
+      const meters = Math.max(0, it.at - s.itemDug);
+      s.itemDug = Math.max(s.itemDug, it.at);
+      spawnItem(s, it.r, meters);
+    } else spawnItem(s, it.r);
     // 一度に出るのは最大3個（それ以上の分は飛ばす。画面があふれないように）
     if (++n >= 3) {
       s.nextItems = [];
@@ -476,6 +504,8 @@ function winBoss(s: State) {
   // 次の地層の出土品の間隔にそろえ直す
   s.nextItems = [{ at: s.dug + 0.3, r: rollRarity(s) }];
   fillItems(s);
+  s.itemDug = s.dug;
+  s.itemT = s.dayT;
   emit(s, { t: 'stratum', k: s.stratum, first });
   if (first && CHAPTER_BOSSES.includes(k)) {
     if (k === CHAPTER_BOSSES[0]) s.cleared = true;
@@ -483,8 +513,11 @@ function winBoss(s: State) {
   }
 }
 
-/** 出土品が出る。rarity は先に決まっている中身の格（その格の物がない地層では、1つ下げる） */
-function spawnItem(s: State, rarity: number) {
+/**
+ * 出土品が出る。rarity は先に決まっている中身の格（その格の物がない地層では、1つ下げる）
+ * meters：価値を「何m ぶんの間隔か」で決める（ふつうは その地層の平均間隔。底の出土品は、前の出土品から掘った距離）
+ */
+function spawnItem(s: State, rarity: number, meters?: number) {
   const rs = BAL.items.rarities;
   const k = Math.min(s.stratum, STRATA.length - 1);
   const list = STRATA[k].items;
@@ -495,11 +528,12 @@ function spawnItem(s: State, rarity: number) {
   }
   const item = pool[Math.floor(rand(s) * pool.length)];
   const jitter = 1 + BAL.items.jitter * (rand(s) * 2 - 1);
-  const base = moneyPerMeter(s.depth, Math.min(s.stratum, BAL.strata.length - 1)) * itemSpacingMean(k, isPassed(s, k)) * soilMult(s);
+  const base = moneyPerMeter(s.depth, Math.min(s.stratum, BAL.strata.length - 1)) * (meters ?? itemSpacingMean(k, isPassed(s, k))) * soilMult(s);
   const value = addMoney(s, base * rs[rarity].value * jitter);
   const first = !s.zukan[item.id];
   s.zukan[item.id] = (s.zukan[item.id] ?? 0) + 1;
   s.todayItems++;
+  s.itemT = s.dayT;
   if (first) s.todayFresh++;
   emit(s, { t: 'item', id: item.id, name: item.name, rarity, value, note: item.note, first });
   if (first && isSetComplete(s.zukan, k)) {
@@ -594,6 +628,8 @@ export function startDay(s: State): boolean {
   s.swingAcc = 0;
   s.mapItems = 0;
   s.todaySwings = 0;
+  s.itemT = 0;
+  s.itemDug = 0;
   s.shinyLife = 0;
   const [a, b] = BAL.shiny.first;
   s.shinyTimer = a + rand(s) * (b - a);
@@ -784,6 +820,12 @@ export function step(s: State, dt: number) {
     }
     // ポチ
     if (s.pochiLv > 0) applyPower(s, pochiDps(s.pochiLv) * evoMult(s.evo) * dt, 'pochi');
+    // 出土品の底（M5.1）：まだ割っていない いちばん下の地層で、しばらく何も出ていなければ 1個
+    if (s.phase === 'dig' && floorZone(s) && s.dayT - s.itemT >= BAL.items.floor.secs) {
+      const meters = Math.max(0, s.dug - s.itemDug);
+      s.itemDug = s.dug;
+      spawnItem(s, rollRarity(s), meters);
+    }
   }
 
   // 光る何か

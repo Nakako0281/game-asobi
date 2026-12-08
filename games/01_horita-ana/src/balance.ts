@@ -83,7 +83,23 @@ export const BAL = {
       { id: 'onsen', depth: 65 }, // 昭和の層：温泉 → 堀田の湯
       { id: 'oil', depth: 170 }, // 江戸の層：石油 → 堀田石油
       { id: 'museum', depth: 300 }, // 縄文の層：遺跡 → 堀田家資料館
-    ] as { id: FacilityId; depth: number }[],
+      // M5.1：深い地層にも1つずつ（プレイテスト 2026-12-08「施設も地層が進むにつれて種類が増えていい。1000km 地点とかで何か掘り当てて」）
+      //   どれも地層に入ってすぐ（割った次の日あたり）に見つかる深さ。何も起きなかった「割った直後」に、大きな出来事を置く
+      //   deep：稼ぎと値段を「その地層の画面1m（地層の長さ ÷ 150）」で数える。深い地層ほど1m が長いので、m で数えると効かなかった（M4・M5 の稼ぎのうち庭は0.8%）
+      { id: 'dino', depth: 420, deep: true }, // 恐竜の層：恐竜の足あと → 堀田ザウルスパーク
+      { id: 'water', depth: 1050, deep: true }, // 地底湖：地底湖の水 → 堀田の天然水
+      { id: 'inn', depth: 3200, deep: true }, // 地底人の町：空き家 → 民宿ほった
+      { id: 'manju', depth: 12000, deep: true }, // マントル温泉：源泉 → 温泉まんじゅう工場
+      { id: 'geo', depth: 1000000, deep: true }, // 地球の核：地下1000km（オーナーの例）の熱いところ → 堀田電力。割って2日目くらい
+      { id: 'brazil', depth: 6500000, deep: true }, // 地球の裏側：コーヒー豆 → 堀田商事 ブラジル支店
+    ] as { id: FacilityId; depth: number; deep?: boolean }[],
+    /**
+     * deep な設備の「画面1m」にかける倍率。1 = 最初の4つと同じ「その深さの1m（画面の1m）ぶんの土代」
+     * Bot（ふつうの人・3つの種）：縄文から先の稼ぎのうち庭は 約14%（0.05 だと 0.4%、3 だと 29%）
+     * 倍率を変えても貫通までの時間はほとんど変わらない（お金が増えても、深さは対数でしか伸びない）。庭に投資しない人とも ±10% で、どちらも損をしない
+     *   上げすぎると庭が穴より大事になり、下げると札の「+○円」が見えないほど小さい。最初の4つと同じ意味（その深さの1m）の 1 にした
+     */
+    deepScale: 1,
     yieldMeters: 2.5,
     costMeters: 1.4,
     costR: 1.23,
@@ -101,7 +117,10 @@ export const BAL = {
   //   M5：at … 地層の中の かけらの位置（地層の長さに対する割合。1 は岩盤の中＝割ったときに出る）
   //     M4.1 は等間隔（1/12, 3/12, …）だった。進化で力が2倍になると、次の日に残りの3個を一気に拾ってしまい、進化が2日続けて来て そのあと5〜6日なかった
   //     前半に3個、岩盤の中に3個にすると、進化は「地層のなかほど」と「岩盤を割った晩」に分かれる。岩盤を割るごほうびにもなる
-  evo: { fromStratum: 3, perStratum: 6, need: 3, mult: 2, priceMeters: 25, at: [0.12, 0.27, 0.42, 1, 1, 1], endlessPer: 2 },
+  //   M5.1：前半の3個を 0.12/0.27/0.42 → 0.06/0.13/0.25 に。地層の中の進み方は指数なので（入口は遅く、岩盤の前で一気に進む）、
+  //     0.42 は「岩盤を割る2日前」だった。深い設備と出土品の底で地層の前半が速くなると、進化が2日続いて そのあと5〜6日なかった（Bot）
+  //     地層の前半（割った次の日〜3日目）に寄せると、進化は3日に1回にそろう（M4・M5 とも）
+  evo: { fromStratum: 3, perStratum: 6, need: 3, mult: 2, priceMeters: 25, at: [0.06, 0.13, 0.25, 1, 1, 1], endlessPer: 2 },
   //   endlessPer … 空（底なし）では、endlessSpan m に2個（地層ごとの6個だと、空では毎日進化してしまった）
 
   // 岩盤ボス。制限時間はない（その日の体力がそのまま制限時間）。割るまでのあいだ体力は減る
@@ -123,6 +142,13 @@ export const BAL = {
     first: 0.08,
     spacing: [0.009, 0.022],
     passed: 6,
+    // M5.1：まだ割っていない いちばん下の地層（縄文から）では、出土品が少なくとも floorSecs 秒に1個 出る（掘った距離では まだ出ないとき）
+    //   プレイテスト 2026-12-08「割った直後は ぜんぜん掘れないのに 掘りつづけるのが大変」：割った次の日は いちばん下に90秒以上いて、
+    //   画面の上で4〜6m しか進まず、出土品は1分に3個だった（ほかの時間は40個前後）。遅いところでは何も起きない時間が長すぎた
+    //   距離で出す しくみ（M0 の反省：速く掘れるほどザクザク）はそのまま。遅いときだけ、底を支える
+    //   この出土品の価値は「前の出土品から掘った距離」の土代なので、1m あたりの稼ぎは ほとんど変わらない
+    //   第1章（M3 で好評だった約30分）は1日が短く、この問題がないので変えない
+    floor: { from: 3, secs: 4 },
     ahead: 10,
     // M5：底なしの地層は空（12742km〜）になったので、地球の半径ぶん。M4 の地底人の町（7000m）は長さのある地層になった
     endlessSpan: 6371000,
@@ -158,8 +184,13 @@ export const BAL = {
 
 export type UpgradeKind = 'tool' | 'bottle' | 'pochi';
 export const UPGRADE_KINDS: UpgradeKind[] = ['tool', 'bottle', 'pochi'];
-export type FacilityId = 'well' | 'onsen' | 'oil' | 'museum';
-export const FACILITY_IDS: FacilityId[] = ['well', 'onsen', 'oil', 'museum'];
+export type FacilityId = 'well' | 'onsen' | 'oil' | 'museum' | 'dino' | 'water' | 'inn' | 'manju' | 'geo' | 'brazil';
+/** 浅い順（掘り当てる順） */
+export const FACILITY_IDS: FacilityId[] = ['well', 'onsen', 'oil', 'museum', 'dino', 'water', 'inn', 'manju', 'geo', 'brazil'];
+/** どの設備も Lv0 の庭 */
+export function emptyGarden(): Record<FacilityId, number> {
+  return Object.fromEntries(FACILITY_IDS.map((id) => [id, 0])) as Record<FacilityId, number>;
+}
 
 /** 地層の数 */
 export const STRATA_COUNT = BAL.strata.length;
@@ -276,9 +307,12 @@ export function stratumAt(d: number): number {
   return BAL.strata.findIndex((st) => d < st.bottom);
 }
 
+/** 設備の稼ぎと値段の もと：大物がある深さの土代 × 1m（deep な設備は、その地層の画面1m × deepScale） */
 function facilityBase(id: FacilityId): number {
   const f = BAL.garden.facilities.find((x) => x.id === id)!;
-  return moneyPerMeter(f.depth, stratumAt(f.depth));
+  const k = stratumAt(f.depth);
+  const meters = f.deep ? (stratumSpan(k) / 150) * BAL.garden.deepScale : 1;
+  return moneyPerMeter(f.depth, k) * meters;
 }
 
 export function facilityDepth(id: FacilityId): number {

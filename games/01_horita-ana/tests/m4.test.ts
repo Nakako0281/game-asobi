@@ -1,7 +1,7 @@
 // M4 の回帰テスト：docs/01_research.md §3（M4）の目標を、自動プレイBotで確かめる
 // 4〜6枚目の岩盤（縄文・恐竜・地底湖）、出土品の数、縁側の「あした 約○m」、回覧板、M3 のセーブの引きつぎ
 import { describe, expect, it } from 'vitest';
-import { BAL, FACILITY_IDS, bottleSecs, facilityCost, upgradeCost } from '../src/balance';
+import { BAL, FACILITY_IDS, bottleSecs, emptyGarden, facilityCost, upgradeCost } from '../src/balance';
 import { NEWS, newsCtx } from '../src/data/news';
 import { SAVE_VERSION, migrate, newState } from '../src/logic';
 import { NORMAL_PRESS, median, runBot } from '../tools/bot';
@@ -93,7 +93,7 @@ describe('M4：打ち止め（レベル上限）', () => {
 });
 
 describe('M4：回覧板（日付と、自分の進み具合で選ぶ）', () => {
-  const base = { broken: 0, best: 0, pochiLv: 0, found: [], garden: { well: 0, onsen: 0, oil: 0, museum: 0 }, zukan: 0, zukanTotal: 57 } as const;
+  const base = { broken: 0, best: 0, pochiLv: 0, found: [], garden: emptyGarden(), zukan: 0, zukanTotal: 57 } as const;
   it('どの日も、流せる記事が10本以上ある', () => {
     for (let day = 1; day <= 200; day++) {
       const c = newsCtx({ ...base, found: [], garden: { ...base.garden }, day });

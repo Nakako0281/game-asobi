@@ -1,7 +1,7 @@
 // M5 の回帰テスト：docs/01_research.md §3（M5）の目標を、自動プレイBotで確かめる
 // 7〜10枚目の岩盤（地底人の町・マントル温泉・地球の核・地球の裏側）、貫通（エンディング）、そのあとの空、M4.1 のセーブの引きつぎ
 import { describe, expect, it } from 'vitest';
-import { BAL, CHAPTER_BOSSES, kakeraDepth } from '../src/balance';
+import { BAL, CHAPTER_BOSSES, emptyGarden, kakeraDepth } from '../src/balance';
 import { DAY } from '../src/data/day';
 import { NEWS, newsCtx } from '../src/data/news';
 import { STRATA } from '../src/data/strata';
@@ -96,7 +96,7 @@ describe('M5：表示と回覧板', () => {
   });
 
   it('貫通したあとも、流せる記事が10本以上あり、貫通の記事が出る', () => {
-    const c = newsCtx({ broken: 10, best: 13500000, pochiLv: 60, found: [], garden: { well: 0, onsen: 0, oil: 0, museum: 0 }, zukan: 50, zukanTotal: 90, evo: 14, day: 120 });
+    const c = newsCtx({ broken: 10, best: 13500000, pochiLv: 60, found: [], garden: emptyGarden(), zukan: 50, zukanTotal: 90, evo: 14, day: 120 });
     const texts = NEWS.filter((n) => n.when(c)).map((n) => n.text);
     expect(texts.length).toBeGreaterThanOrEqual(10);
     expect(texts.some((t) => t.includes('貫通'))).toBe(true);

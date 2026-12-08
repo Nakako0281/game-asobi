@@ -9,6 +9,7 @@ import { POCHI_TIER_LINES, SATO, TIER_LINES, TOSHIKO, evoLine, evoName, kakeraNa
 import { BOTTLE_NAMES, DAY, SUMMER_LAST_DAY, UPGRADE_LABEL, dateOf } from './data/day';
 import { NEWS, newsCtx } from './data/news';
 import { FACILITY_INFO, HOUSE_LINES } from './data/garden';
+import { SIGNS, SIGN_AT } from './data/signs';
 import { clock, meters, num, smallMeters, yen } from './format';
 import {
   type DayResult,
@@ -41,7 +42,7 @@ import {
   evolve,
 } from './logic';
 import { C, drawBoss, drawBottle, drawHorita, drawPochi, drawSato, drawTool, drawToshiko } from './render/chars';
-import { FACILITY_X, drawGarden } from './render/garden';
+import { DEEP_SHORT, FACILITY_X, drawDeepFacility, drawGarden } from './render/garden';
 import { INK, Pen, paperPattern } from './render/pen';
 import { clearSave, load, loadPref, save, savePref } from './save';
 
@@ -146,8 +147,13 @@ export class Game {
   private itemSfxT = 0;
   private news = { text: '', x: 0, w: 0 };
   private recentNews: string[] = [];
+  private recentChat: string[] = [];
+  /** 一度でも流れた回覧板の記事（M5.1：まだ流れていない記事を先に出す。この端末に残す） */
+  private seenNews = new Set<string>(JSON.parse(loadPref('seenNews') ?? '[]') as string[]);
   private chatterT = 30;
   private pressed = false; // 一度でも長押ししたか
+  /** はやおくり中（M5.1）：その日の残りを速回しする。始めたときの深さ・出土品・時刻 */
+  private ff: { depth0: number; items0: number; money0: number } | null = null;
   private pointerDown = false;
   /** 光る何かの位置：x は画面、v は画面の深さ（地面に埋まっている） */
   private shinyPos = { x: 0, v: 0 };
@@ -269,6 +275,11 @@ export class Game {
     }
     if (this.screen !== 'play' || this.menu || this.modal || this.s.phase === 'rest') return;
     const L = this.L;
+    // はやおくり中に穴を押したら、止める（自分で掘りたくなった）
+    if (this.ff && y >= L.sceneY && y <= L.sceneB) {
+      this.stopFF();
+      return;
+    }
     if (y >= L.sceneY && y <= L.sceneB) {
       // 押している間は「ふんばり」（速く掘る）
       this.pointerDown = true;
@@ -301,6 +312,32 @@ export class Game {
     } else if (s.phase === 'rest') {
       this.shopLine = this.lineFor(s.last);
     } else this.say('toshiko', TOSHIKO.welcomeBack);
+  }
+
+  /** はやおくりできるか（M5.1）：第1章のあと、まだ割っていない いちばん下の地層で（掘るのが遅くて、何も起きにくいところ） */
+  private canFF(): boolean {
+    const s = this.s;
+    return s.cleared && (s.phase === 'dig' || s.phase === 'boss') && s.stratum >= s.broken && s.stamina > 3;
+  }
+
+  private startFF() {
+    if (this.ff || !this.canFF()) return;
+    this.release();
+    this.ff = { depth0: this.s.depth, items0: this.s.todayItems, money0: this.s.todayEarned };
+    this.sfx.tier();
+    this.cards = [];
+    this.card = null;
+  }
+
+  /** はやおくりを止めて、そのあいだに進んだぶんを見せる */
+  private stopFF() {
+    const f = this.ff;
+    if (!f) return;
+    this.ff = null;
+    const s = this.s;
+    const dd = s.depth - f.depth0;
+    const items = s.todayItems - f.items0;
+    if (dd > 0 || items > 0) this.banners.push({ title: 'はやおくり', sub: `+${smallMeters(Math.max(0, dd))}　出土品 ${items}個　+${yen(s.todayEarned - f.money0)}`, col: '#8a6a4a' });
   }
 
   /** 次の日へ（縁側 → 穴） */
@@ -345,12 +382,18 @@ export class Game {
     // メニューや図鑑を開いているあいだは止める
     if (this.menu || this.modal) return;
 
-    // ルールを進める（細かく刻む）
-    let left = dt;
+    // ルールを進める（細かく刻む）。はやおくり中は、残りの体力が約2.5秒で尽きる速さ（大事な出来事が起きたら、その刻みで止まる）
+    let left = this.ff ? dt * Math.max(8, this.s.stamina / 2.5) : dt;
     while (left > 1e-6) {
       const h = Math.min(0.05, left);
       step(this.s, h);
       left -= h;
+      if (this.ff) {
+        const ev = this.s.events;
+        this.s.events = [];
+        for (const e of ev) this.onEvent(e);
+        if (!this.ff) break;
+      }
     }
     for (const e of this.s.events) this.onEvent(e);
     this.s.events = [];
@@ -451,8 +494,17 @@ export class Game {
     // 雑談
     this.chatterT -= dt;
     if (this.chatterT <= 0) {
-      this.chatterT = rnd(35, 60);
-      if (!this.talk && s.phase === 'dig') this.say('toshiko', this.fill(pick(TOSHIKO.chatter)));
+      // M5.1：いま掘っている地層の話を多めに。建てた設備の その後も まぜる。言ったばかりの言葉は くり返さない（慣れ）
+      this.chatterT = rnd(25, 45);
+      if (!this.talk && s.phase === 'dig') {
+        const here = TOSHIKO.chatterBy[Math.min(s.stratum, STRATA.length - 1)] ?? [];
+        const yard = FACILITY_IDS.filter((id) => s.garden[id] > 0).map((id) => TOSHIKO.chatterGarden[id]);
+        const pool = [...here, ...here, ...TOSHIKO.chatter, ...yard].filter((x) => !this.recentChat.includes(x));
+        const line = pick(pool.length ? pool : TOSHIKO.chatter);
+        this.recentChat.push(line);
+        if (this.recentChat.length > 6) this.recentChat.shift();
+        this.say('toshiko', this.fill(line));
+      }
     }
     // タップの稼ぎは少しまとめて出す（数字が重ならないように）
     this.tapPopT -= dt;
@@ -517,6 +569,19 @@ export class Game {
   private onEvent(e: GameEvent) {
     const L = this.L;
     const s = this.s;
+    if (this.ff) {
+      // はやおくり中：ひと振りごとの土ぼこり・出土品のカードは出さない（数だけ数えて、止まったときにまとめる）。音は間引いて鳴らす
+      if (e.t === 'swing' || e.t === 'bossHit' || e.t === 'shiny' || e.t === 'shinyGone' || e.t === 'tired') return;
+      if (e.t === 'item') {
+        if (this.itemSfxT <= 0) {
+          this.sfx.item(e.rarity, 0.4);
+          this.itemSfxT = 0.12;
+        }
+        return;
+      }
+      // 岩盤が出た・割った、かけら・大物・区切り・その日のおしまい：止めて、ふつうに見せる
+      if (e.t === 'bossIntro' || e.t === 'bossWin' || e.t === 'kakera' || e.t === 'discover' || e.t === 'clear' || e.t === 'dayEnd') this.stopFF();
+    }
     switch (e.t) {
       case 'swing': {
         this.swing = 1;
@@ -543,7 +608,9 @@ export class Game {
         if (big && this.cards.length < 3) {
           if (!e.first) this.lastRareCard = this.time;
           this.cards.push(e);
-          const lines = e.rarity === 3 ? SATO.legend : e.rarity === 2 ? SATO.rare : SATO.normal;
+          // M5.1：はじめて見る物には「はじめて」の声。ふつう・めずらしいには、その地層の佐藤さんも まざる
+          const here = SATO.by[Math.min(s.stratum, STRATA.length - 1)] ?? [];
+          const lines = e.rarity === 3 ? SATO.legend : e.rarity === 2 ? [...SATO.rare, ...here] : e.first ? SATO.first : [...SATO.normal, ...here];
           this.say('sato', pick(lines).replace('{item}', e.name), e.rarity >= 2);
         } else if (this.popups.length < 18) {
           this.popups.push({ x: L.heroX + rnd(-40, 60), y: L.heroY - 96 + rnd(-14, 14), text: `${e.name} +${yen(e.value)}`, life: 1.2, max: 1.2, col: RARITY_COLORS[e.rarity] === '#a89a86' ? '#7a5a3a' : RARITY_COLORS[e.rarity], size: 14 });
@@ -737,7 +804,12 @@ export class Game {
         break;
       case 'dayEnd': {
         // 夜に庭から入るお金：縁側が出たら、設備ごとに順番に飛んでくる（M3 のプレイテスト②「お金がいつ増えているのか分からない」）
-        const per = FACILITY_IDS.filter((id) => s.garden[id] > 0).map((id) => ({ id, v: facilityIncome(id, s.garden[id]), done: false }));
+        // M5.1：設備が10個になったので、効いている設備（合計の1%以上）を 稼ぎの多い順に5つまで
+        const per = FACILITY_IDS.filter((id) => s.garden[id] > 0)
+          .map((id) => ({ id, v: facilityIncome(id, s.garden[id]), done: false }))
+          .filter((q) => q.v >= e.r.garden * 0.01)
+          .sort((a, b) => b.v - a.v)
+          .slice(0, 5);
         this.night = e.r.garden > 0 ? { t: 0, total: e.r.garden, per } : null;
         this.powerYesterday = this.powerNow();
         this.lastHouse = houseStage(s);
@@ -786,10 +858,12 @@ export class Game {
     const ctx = newsCtx({ day: s.day, broken: s.broken, best: s.best, pochiLv: s.pochiLv, found: s.found, garden: s.garden, zukan: z.found, zukanTotal: z.total, evo: s.evo });
     const ok = NEWS.filter((n) => n.when(ctx) && !this.recentNews.includes(n.text));
     const pool = ok.length ? ok : NEWS.filter((n) => n.when(ctx));
-    let r = Math.random() * pool.reduce((a, n) => a + (n.w ?? 1), 0);
+    // M5.1：まだ一度も流れていない記事は 4倍 選ばれやすい（岩盤を割って増えた記事が、すぐ読める。新しさ：Bunzeck & Düzel 2006）
+    const wOf = (n: (typeof NEWS)[number]) => (n.w ?? 1) * (this.seenNews.has(n.text) ? 1 : 4);
+    let r = Math.random() * pool.reduce((a, n) => a + wOf(n), 0);
     let t = pool[0].text;
     for (const n of pool) {
-      r -= n.w ?? 1;
+      r -= wOf(n);
       if (r <= 0) {
         t = n.text;
         break;
@@ -797,6 +871,10 @@ export class Game {
     }
     this.recentNews.push(t);
     if (this.recentNews.length > 8) this.recentNews.shift();
+    if (!this.seenNews.has(t)) {
+      this.seenNews.add(t);
+      savePref('seenNews', JSON.stringify([...this.seenNews]));
+    }
     this.news.text = this.fill(t);
     this.ctx.font = `600 13px ${FONT}`;
     this.news.w = this.ctx.measureText(this.news.text).width;
@@ -1066,6 +1144,41 @@ export class Game {
     }
     // 底
     p.poly([shL, L.heroY, (shL + shR) / 2, L.heroY + 6, shR, L.heroY], { lw: 2.5, amp: 1.2 }, false);
+
+    // 立て札（M5.1）：地層の中の決まった深さの、左の壁に。景色が変わらない区間の目印（次の札まで、が小さな目標）
+    for (let k = 0; k < STRATA.length; k++) {
+      const st = BAL.strata[k];
+      const span = stratumSpan(k);
+      (SIGNS[k] ?? []).forEach((txt, i) => {
+        const sy = yOf(st.top + span * SIGN_AT[i]);
+        if (sy < top - 10 || sy > bot + 50) return;
+        p.line(54, sy - 4, 54, sy - 46, { stroke: '#8a5a30', lw: 3.2 });
+        p.rect(10, sy - 74, 88, 36, { fill: '#f3e6c8', lw: 2.2 }, 3);
+        const lines = txt.split('\n');
+        lines.forEach((ln, j) => this.text(ln, 54, sy - 56 + (j - (lines.length - 1) / 2) * 13, this.fitSize(ln, 11, 82), INK, 'center'));
+      });
+    }
+
+    // 深い地層の設備（M5.1）：掘り当てた深さの、右の壁の中に建つ。毎朝 通りすぎるときに見える
+    for (const id of FACILITY_IDS) {
+      if (!(id in DEEP_SHORT) || !s.found.includes(id)) continue;
+      const fy = yOf(facilityDepth(id));
+      if (fy < top - 10 || fy > bot + 90) continue;
+      const nx = (shR + W) / 2 + 2;
+      p.rect(shR + 6, fy - 84, W - shR - 10, 88, { fill: 'rgba(30,18,10,0.55)', lw: 2.4 }, 14);
+      const lv = s.garden[id];
+      if (lv > 0) {
+        c.save();
+        c.translate(nx, fy);
+        c.scale(0.72, 0.72);
+        drawDeepFacility(p, id, Math.min(3, facilityTier(lv)), this.time);
+        c.restore();
+      } else {
+        p.rect(nx - 30, fy - 46, 60, 26, { fill: '#f6ead0', lw: 1.8 }, 3);
+        this.text('建設予定地', nx, fy - 33, 10, INK, 'center');
+        p.line(nx, fy - 20, nx, fy, { stroke: C.woodDark, lw: 3 });
+      }
+    }
 
     // きのうまでの最高記録の目印（杭と旗）。近づいてくるのが見える（ゴール勾配）
     if (s.best > 0 && s.phase !== 'rest') {
@@ -1557,8 +1670,21 @@ export class Game {
       goal = `記録更新中！ +${smallMeters(s.depth - s.best)}`;
       col = '#c0563a';
     }
-    this.text(goal, bx, y + 54, 15, col);
-    this.text(`今日 +${yen(s.todayEarned)}　出土品 ${s.todayItems}`, bx, y + 78, 12, '#8a6a4a');
+    // はやおくり（M5.1）：まだ割っていない いちばん下の地層で。押すと、その日の残りを速回し（岩盤・かけら・大物が出たら止まる）
+    const ffOn = !!this.ff || this.canFF();
+    const gw = ffOn ? W - bx - 120 : W - bx - 14;
+    this.text(goal, bx, y + 54, this.fitSize(goal, 15, gw), col);
+    this.text(`今日 +${yen(s.todayEarned)}　出土品 ${s.todayItems}`, bx, y + 78, this.fitSize(`今日 +${yen(s.todayEarned)}　出土品 ${s.todayItems}`, 12, gw), '#8a6a4a');
+    if (ffOn) {
+      const fw = 100;
+      const fx = W - 14 - fw;
+      const fy = y + 46;
+      const on = !!this.ff;
+      p.rect(fx, fy, fw, 38, { fill: on ? '#e6dccb' : '#fff3d6', lw: 2.2 }, 10);
+      this.text(on ? '■ とめる' : '▶▶ はやおくり', fx + fw / 2, fy + 14, on ? 14 : 13, INK, 'center');
+      this.text(on ? `のこり ${Math.ceil(s.stamina)}秒` : 'きょうの のこり', fx + fw / 2, fy + 30, 9.5, '#8a6a4a', 'center');
+      this.btns.push({ x: fx, y: fy, w: fw, h: 38, fn: () => (this.ff ? this.stopFF() : this.startFF()) });
+    }
   }
 
   // ---- 縁側（その日の結果と、強化）
@@ -1591,12 +1717,14 @@ export class Game {
     c.fillRect(-10, gy, W + 20, 40);
     p.rect(-10, gy - 6, W + 20, 10, { fill: '#7cc46a', lw: 2.2 }, 4);
     // 家が高くなったら、少し縮めて全部見せる
-    const sc = Math.min(1, (vh - 30) / (s.garden && houseStage(s) >= 5 ? 410 : houseStage(s) >= 2 ? 262 : 170));
+    // 設備は石油のやぐら（約150）が入る大きさ。家（塔は410）は それより小さくしてでも全部見せる（M5.1：家が塔になると、庭ぜんぶが縮んで設備が見えなかった）
+    const sc = Math.min(1, (vh - 30) / 170);
+    const hs = Math.min(1, (vh - 30) / (houseStage(s) >= 5 ? 410 : houseStage(s) >= 2 ? 262 : 170)) / sc;
     c.save();
     c.translate(0, gy);
     c.scale(sc, sc);
     c.translate(0, -gy);
-    drawGarden(p, gy, { house: houseStage(s), garden: s.garden, t: this.time, bump: this.buildBump });
+    drawGarden(p, gy, { house: houseStage(s), garden: s.garden, t: this.time, bump: this.buildBump, houseScale: hs });
     drawHorita(p, 220, gy, { tier: toolLook(toolTier(s.toolLv)), swing: 0, t: this.time, squash: 0, evo: s.evo });
     if (s.pochiLv > 0) drawPochi(p, 262, gy, { t: this.time, digging: false, tier: pochiTier(s.pochiLv) });
     c.restore();
@@ -1672,11 +1800,10 @@ export class Game {
 
     // ---- 穴の強化（今すぐ深く）
     const bottomH = 70;
-    // 庭の設備が ぜんぶ打ち止めなら、札は1行にまとめる（押せない札を並べない）
-    const yardFull = FACILITY_IDS.every((id) => s.garden[id] >= BAL.garden.maxLv);
-    const yard = yardFull ? [] : this.yardCards();
+    // 庭の設備：まだ大きくできる設備のうち深いほう（いま効くもの）と、次に眠っている1つだけを札にする。ほかは1行にまとめる（押しても効かない札を並べない）
+    const yard = this.yardCards();
     const yardRows = Math.ceil(yard.length / 2);
-    const yardH = yardFull ? 0 : yardRows * 62 + (yardRows - 1) * 8;
+    const yardH = yard.length ? yardRows * 62 + (yardRows - 1) * 8 : 0;
     // 堀田さんの進化（M4.1）：第1章のあとから
     const evoOn = s.cleared || s.kakeraGot > 0 || s.evo > 0;
     const evoH = evoOn ? 58 : 0;
@@ -1694,9 +1821,12 @@ export class Game {
     }
 
     // ---- 庭の設備（毎晩お金が入る）
-    if (yardFull) this.text(`庭の設備：ぜんぶ いっぱい（毎晩 +${yen(gardenIncome(s))}）`, 16, y + 8, 12, '#8a6a4a');
-    else if (yard.length) {
-      this.text('庭の設備（毎晩 お金が入る）', 16, y + 8, 12, '#8a6a4a');
+    const others = FACILITY_IDS.filter((id) => s.garden[id] > 0 && !yard.includes(id));
+    const otherInc = others.reduce((a, id) => a + facilityIncome(id, s.garden[id]), 0);
+    const otherTxt = others.length ? `　ほか${others.length}つ 毎晩 +${yen(otherInc)}` : '';
+    if (!yard.length) this.text(`庭の設備：ぜんぶ いっぱい（毎晩 +${yen(gardenIncome(s))}）`, 16, y + 8, 12, '#8a6a4a');
+    else {
+      this.text(`庭の設備（毎晩 お金が入る）${otherTxt}`, 16, y + 8, this.fitSize(`庭の設備（毎晩 お金が入る）${otherTxt}`, 12, W - 32), '#8a6a4a');
       y += 18;
       const fw = (W - 32 - gap) / 2;
       yard.forEach((id, i) => this.drawFacilityCard(id, 16 + (i % 2) * (fw + gap), y + Math.floor(i / 2) * 70, fw, 62));
@@ -1811,13 +1941,17 @@ export class Game {
     this.saveNow();
   }
 
-  /** 縁側に出す設備の札：掘り当てたもの全部と、次に眠っている1つ（「？」） */
+  /**
+   * 縁側に出す設備の札（最大4枚）：まだ大きくできる設備のうち深いほうから3つ（M5.1。深い設備ほど いま効く）と、次に眠っている1つ（「？」）
+   * 次に眠っている物がなければ、大きくできる設備を4つまで
+   */
   private yardCards(): FacilityId[] {
     const s = this.s;
-    const out = FACILITY_IDS.filter((id) => s.found.includes(id));
     const next = FACILITY_IDS.find((id) => !s.found.includes(id));
+    const open = FACILITY_IDS.filter((id) => s.found.includes(id) && s.garden[id] < BAL.garden.maxLv).reverse();
+    const out = open.slice(0, next ? 3 : 4).reverse();
     if (next) out.push(next);
-    return out.slice(0, 4);
+    return out;
   }
 
   private drawUpgradeCard(kind: UpgradeKind, x: number, y: number, w: number, h: number) {
@@ -1913,13 +2047,15 @@ export class Game {
     p.rect(x, y, w, h, { fill: !found ? '#e2d6c0' : flash > 0.5 && Math.sin(this.time * 20) > 0 ? '#fff1c4' : lv > 0 ? '#f4fbe8' : '#fffaf0', lw: 2.2 }, 10);
     if (!found) {
       this.text('？', x + 22, y + h / 2, 22, '#9a8a7a', 'center');
-      this.text(`${facilityDepth(id)}m に`, x + 44, y + 22, 13, '#8a7a6a');
+      const d = facilityDepth(id);
+      this.text(`${d < 10000 ? `${d}m` : `${(d / 1000).toLocaleString('ja-JP')}km`} に`, x + 44, y + 22, 13, '#8a7a6a');
       this.text(info.hint, x + 44, y + 42, 11, '#8a7a6a');
       c.restore();
       return;
     }
     const name = info.names[Math.min(info.names.length - 1, facilityTier(lv))];
-    this.text(lv > 0 ? name : info.names[0], x + 10, y + 15, 13, INK);
+    const nm = lv > 0 ? name : info.names[0];
+    this.text(nm, x + 10, y + 15, this.fitSize(nm, 13, w - 52), INK);
     if (lv > 0) this.text(`Lv${lv}`, x + w - 8, y + 15, 10, '#8a6a4a', 'right');
     const cost = facilityCostOf(s, id);
     const full = !isFinite(cost);
