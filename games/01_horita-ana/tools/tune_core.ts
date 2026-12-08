@@ -381,6 +381,10 @@ export const RANGE5: Record<keyof P5, [number, number, boolean]> = {
   boss10: [1, 1e8, true],
 };
 
+// M5 の目標で M4 と変えたもの（docs/01_research.md §3 M5）：
+//   1日の長さのまん中は140秒まで。M5 の日はどれも水筒が打ち止め（103秒）＋おにぎりで、約130秒で止まっている（M4 のまん中は第1章の短い日をふくむ）
+//   記録更新の上限（95%）は外す。進化で毎日きのうより強いので、毎日更新できる。「できなかった」は岩盤（4枚のうち2枚以上は2日以上）が受けもつ
+export const TARGET5 = { runMed: 140 };
 export const M5_BOSSES = [6, 7, 8, 9];
 export const M5_LAST = 9;
 
@@ -460,9 +464,9 @@ export function loss5(m: Measure5, others = true) {
     out(m.seg8, 600, 1200) +
     out(m.seg9, 600, 1200) +
     out(m.seg10, 600, 1200) +
-    out(m.runMed, 30, TARGET4.runMed) +
+    out(m.runMed, 30, TARGET5.runMed) +
     out(m.runMax, 0, TARGET4.runMax) +
-    out(m.record, 0.65, 0.95) +
+    out(m.record, 0.65, 1) +
     out(m.buyDays, 0.9, 1) +
     out(m.tryMax, 1, 3) +
     out(m.firstTry, 0, 2) +
@@ -470,9 +474,8 @@ export function loss5(m: Measure5, others = true) {
     out(m.bossMin, 6, 1e9) +
     out(m.evoGap, 2.5, 5) +
     out(m.evoWait, 0, 1);
-  const m5 = m.m5;
   if (others)
     hard +=
       out(m.toolOnly / m.total, 1.15, 1e9) + out(m.cheapest / m.total, 0, 1.6) + out(m.forecast / m.total, 0, 1.2) + out(m.idle / m.total, 0, 2) + out(m.noEvo / m.total, 1.3, 1e9);
-  return 20 * hard + l(m.seg7, TARGET4.seg) + l(m.seg8, TARGET4.seg) + l(m.seg9, TARGET4.seg) + l(m.seg10, TARGET4.seg) + l(m5, 4 * TARGET4.seg) + 2 * l(m.record, 0.8) + l(m.runMed, 90) + l(m.evoGap, TARGET4.evoGap);
+  return 20 * hard + l(m.seg7, TARGET4.seg) + l(m.seg8, TARGET4.seg) + l(m.seg9, TARGET4.seg) + l(m.seg10, TARGET4.seg) + l(m.m5, 4 * TARGET4.seg) + l(m.evoGap, TARGET4.evoGap);
 }
