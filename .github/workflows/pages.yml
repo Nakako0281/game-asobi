@@ -30,6 +30,8 @@ jobs:
         run: npm run horita:test
       - name: 面白さの回帰テスト（豆腐）
         run: npm run tofu:test
+      - name: 面白さの回帰テスト（はにわ）
+        run: npm run haniwa:test
       - name: サイトを作る
         run: npm run site
       - uses: actions/upload-pages-artifact@v3

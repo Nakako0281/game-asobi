@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="ja">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+    <title>はにわ、古墳へ帰る</title>
+    <meta name="description" content="夜の博物館のはにわが、見張りがふり向いていない隙に歩いて、夜明けまでに ふるさとの古墳へ帰る。見られている間は、はにわのふり。" />
+    <meta name="claude:search" content="スマホで遊べる、手描き風のブラウザゲーム。押している間だけはにわが歩き、見張りがふり向く前ぶれを見てはなして止まる。夜の博物館から商店街や田んぼ道を通って、夜明けまでに古墳へ帰り、帰れた時刻を競う。だるまさんがころんだに似た、止まるタイミングのアクション。" />
+    <meta property="og:title" content="はにわ、古墳へ帰る" />
+    <meta property="og:description" content="見られている間は、はにわのふり。夜明けまでに、ふるさとの古墳へ帰れるか。" />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://nakako0281.github.io/game-asobi/haniwa/" />
+    <meta property="og:image" content="https://nakako0281.github.io/game-asobi/haniwa/card.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <!-- アイコンとカード画像は src/promo.ts で描いて書き出したもの（npm run images）。公開のときに site/build.mjs が横に置く -->
+    <link rel="icon" type="image/png" sizes="32x32" href="./icon-32.png" />
+    <link rel="apple-touch-icon" href="./icon-180.png" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Klee+One:wght@600&display=swap" rel="stylesheet" />
+    <style>
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        background: #1c2133;
+        overflow: hidden;
+        overscroll-behavior: none;
+      }
+      body {
+        display: flex;
+        justify-content: center;
+      }
+      canvas {
+        display: block;
+        touch-action: none;
+        user-select: none;
+        -webkit-user-select: none;
+        -webkit-touch-callout: none;
+        -webkit-tap-highlight-color: transparent;
+      }
+    </style>
+  </head>
+  <body>
+    <canvas id="c" aria-label="はにわ、古墳へ帰る（ゲーム画面）"></canvas>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
