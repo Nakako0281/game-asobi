@@ -16,3 +16,4 @@
 - 2026-12-09: 3本目は『はにわ、古墳へ帰る』。games/03_haniwa に作る。ほかの案（ハンコ・盆栽・証明写真）は docs/ideas.md に残す（オーナー）
 - 2026-12-09 はにわ M0: 公開（GitHub Pages・site/build.mjs）にはまだ入れない。芯が面白いと分かってから
 - 2026-12-09 はにわ M0.5: GitHub Pages に公開する（オーナー：いい感じ、言うことなし）。site/build.mjs と pages.yml に足し、はにわのテストが通ったときだけ公開しなおす。カード画像とアイコンは src/promo.ts で描いて npm run images で書き出す（Playwright は入れておかない。使うときだけ npm i --no-save playwright）
+- 2026-12-09 公開の定型作業を docs/release.md にまとめる。サムネ（Xのカード画像）とアイコンは、公開のたびにゲームの描画コードで描いて作る（オーナー：堀田さん・豆腐と同じように、開発の一環として）

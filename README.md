@@ -16,6 +16,7 @@ cd games/02_tofu && npm test && npm run build   # dist/index.html（1ファイ�
 - 学んだこと: [docs/lessons.md](docs/lessons.md)
 - 研究と根拠: [docs/research_base.md](docs/research_base.md)
 - 決定事項: [docs/decisions.md](docs/decisions.md)
+- 公開の手順: [docs/release.md](docs/release.md)
 - まだ作っていない案: [docs/ideas.md](docs/ideas.md)
 
 ## 公開（GitHub Pages）

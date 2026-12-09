@@ -82,3 +82,4 @@
 | 数値の探索 | tools/tune.ts, tune_core.ts, probe.ts | ランダム探索＋山登り。範囲からはみ出すと大きな罰 |
 | セーブ | src/save.ts | localStorage、版ごとの移行 |
 | 1ファイルのビルド | vite.config.ts | vite-plugin-singlefile |
+| サムネとアイコン | games/03_haniwa/src/promo.ts, promo.html, tools/images.cjs | ゲームの絵でカード画像（1200×630）とアイコン（512/180/32）を描いて PNG に書き出す。手順は docs/release.md |
