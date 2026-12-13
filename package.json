@@ -8,6 +8,7 @@
     "horita:build": "cd games/01_horita-ana && npm run build",
     "tofu:test": "cd games/02_tofu && npm test",
     "haniwa:test": "cd games/03_haniwa && npm test",
+    "yukio:test": "cd games/04_yukio && npm test",
     "site": "node site/build.mjs"
   },
   "devDependencies": {

@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="ja">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+    <title>コンビニは雪に埋もれました。</title>
+    <meta name="description" content="北海道の雇われ店長・冬野雪夫が、夜のうちに雪に埋もれた自分のコンビニを、開店までに探して掘りあてる。遅れたら始末書。" />
+    <meta property="og:title" content="コンビニは雪に埋もれました。" />
+    <meta property="og:description" content="開店の 6:00 までに、雪に埋もれた自分の店を探して掘りあてろ。遅れたら始末書。" />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://nakako0281.github.io/game-asobi/yukio/" />
+    <meta property="og:image" content="https://nakako0281.github.io/game-asobi/yukio/card.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="icon" type="image/png" sizes="32x32" href="./icon-32.png" />
+    <link rel="apple-touch-icon" href="./icon-180.png" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Klee+One:wght@600&display=swap" rel="stylesheet" />
+    <style>
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        background: #1f2a3d;
+        overflow: hidden;
+        overscroll-behavior: none;
+      }
+      body {
+        display: flex;
+        justify-content: center;
+      }
+      canvas {
+        display: block;
+        touch-action: none;
+        user-select: none;
+        -webkit-user-select: none;
+        -webkit-touch-callout: none;
+        -webkit-tap-highlight-color: transparent;
+      }
+    </style>
+  </head>
+  <body>
+    <canvas id="c" aria-label="コンビニは雪に埋もれました。（ゲーム画面）"></canvas>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
