@@ -4,7 +4,7 @@
 // 真顔の事務文書で、内容だけがおかしい
 import { BAL, stampsOf } from './balance';
 import { CHAINS, type ObjKind, RIVAL, TOWNS } from './data/world';
-import { type Grade, type MorningResult, type Winter, clockText, gradeOf, weekName } from './logic';
+import { type Grade, type MorningResult, type Winter, clockText, dayName, gradeOf } from './logic';
 
 /** 掘りあてた外れの物が、原因の欄でどう書かれるか（「〜こと」につながる形） */
 const CAUSE: Record<ObjKind, (name: string) => string> = {
@@ -74,7 +74,7 @@ export function lateText(min: number): string {
 
 export function writePaper(r: MorningResult, part: string): PaperText {
   const shop = `${CHAINS[r.chain].name} ${TOWNS[r.town]}店`;
-  const head = [`${r.year + 1}年目 ${weekName(r.week)}`, shop];
+  const head = [`${r.year + 1}年目 ${dayName(r.date)}`, shop];
   const body: string[] = [];
   const causes: string[] = [];
   for (const w of r.wrong) {
@@ -111,8 +111,8 @@ export function careerLine(o: { stores: number; kubi: number; papers: Record<str
   const heavy = o.papers.s1 + o.papers.s2 + o.papers.s3 + o.papers.s4 + o.papers.s5 + o.papers.kyugyo;
   const promo = o.promos ? `${o.promos}回栄転し、` : '';
   const kubi = o.kubi ? `${o.kubi}回クビになり、${o.stores}つのコンビニを渡り歩いた` : `一度もクビにならず、${o.promos ? 'ひとつのチェーンで勤めあげた' : '同じ店を守りぬいた'}`;
-  const staff = o.alumni?.length ? `見送った社員は ${o.alumni.length}人。` : '';
-  return `冬野雪夫、${years}年で ${promo}${kubi}。書いた始末書は ${heavy}枚。${staff}`;
+  const staff = o.alumni?.length ? `見送った仲間は ${o.alumni.length}人。` : '';
+  return `冬野店長、${years}年で ${promo}${kubi}。書いた始末書は ${heavy}枚。${staff}`;
 }
 
 // ---- 年度末の店長業務評価書（春の画面のあと。M0.2：奥さん 2026-12-13「一見かたい、ちゃんとした書類に。日本の会社を感じるような」）

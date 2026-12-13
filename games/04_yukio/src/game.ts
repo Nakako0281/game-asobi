@@ -4,22 +4,27 @@
 // 手応え（刺す音、ざくざく、雪しぶき、判子）は最初の版から入れる（docs/lessons.md）
 import { Sfx, type SongId } from './audio';
 import { BAL, MIN_PER_SEC, SHOP, STAFF_TYPES, STAMPERS, type Snow, TOOLS, type ToolId } from './balance';
-import { CHAINS, FEEL_NAME, KINDS, type ObjKind, STAFF_PR, TOWNS } from './data/world';
+import { CHAINS, EXAM_TALK, FEEL_NAME, KINDS, LEAVING_TALK, type ObjKind, STAFF_PR, STAFF_TALK, TOWNS } from './data/world';
 import {
   type GameEvent,
+  type Notice,
   type Poke,
+  type Staff,
   type State,
   ageOf,
   buy,
   cellXY,
   centerOf,
   clockText,
+  dayName,
   dig,
   diggable,
   drain,
   equipStaff,
   equipYukio,
   hire,
+  monthOf,
+  nenName,
   newState,
   nextWeek,
   probe,
@@ -28,7 +33,7 @@ import {
   startMorning,
   step,
   toolRank,
-  weekName,
+  yearsOf,
 } from './logic';
 import { careerLine, lateText, writePaper, writeReview, yen } from './paper';
 import {
@@ -85,7 +90,23 @@ interface Btn {
   fn: () => void;
 }
 
-type Screen = 'title' | 'intro' | 'night' | 'morning' | 'result' | 'kubi' | 'spring' | 'review' | 'retired' | 'shop' | 'yard' | 'offer' | 'jirei';
+type Screen =
+  | 'title'
+  | 'intro'
+  | 'night'
+  | 'morning'
+  | 'result'
+  | 'kubi'
+  | 'spring'
+  | 'review'
+  | 'retired'
+  | 'shop'
+  | 'yard'
+  | 'offer'
+  | 'jirei'
+  | 'farewell';
+/** 場面を出す お知らせ（辞めると言われた・最後の出勤・卒業・スパイ） */
+const SCENE_KINDS: Notice['kind'][] = ['announce', 'bye', 'graduate', 'spy'];
 const MINCHO = '"Noto Serif JP", "Yu Mincho", "YuMincho", "Hiragino Mincho ProN", serif';
 
 export class Game {
@@ -194,6 +215,7 @@ export class Game {
       yard: 'night',
       offer: 'night',
       jirei: 'spring',
+      farewell: 'night',
     };
     this.sfx.music(song[sc]);
   }
@@ -337,6 +359,12 @@ export class Game {
     }
     for (const e of drain(s)) this.onEvent(e);
     if (this.bubble) this.bubble.t += dt;
+    // 社員の ひとこと（掘っている人は ときどき しゃべる）
+    for (const [k, v] of this.crewTalk) {
+      v.t += dt;
+      if (v.t > 2.4) this.crewTalk.delete(k);
+    }
+    for (const cr of m.crew) if (cr.act === 'dig' && !this.crewTalk.has(cr.sid) && Math.random() < dt / 5) this.crewSay(cr.sid, 'dig');
     if (this.doneT >= 0) {
       this.doneT += dt;
       if (this.doneT > 2.2) this.go('result');
@@ -348,6 +376,7 @@ export class Game {
     const m = s.m!;
     switch (e.t) {
       case 'probe':
+        if (e.by !== undefined && Math.random() < 0.45) this.crewSay(e.by, 'probe');
         this.sfx.probe(e.feel);
         this.popAt(e.cell, FEEL_NAME[e.feel], e.feel === 'flat' ? '#a8471c' : '#33507a', 15);
         break;
@@ -371,6 +400,7 @@ export class Game {
         break;
       }
       case 'store':
+        for (const cr of m.crew) this.crewSay(cr.sid, 'found');
         this.sfx.store();
         this.banner = { title: 'あった！', sub: '入口を掘って 開店だ', col: CHAINS[s.chain].col, life: 1.8, max: 1.8 };
         this.bubble = null;
@@ -399,6 +429,122 @@ export class Game {
       case 'result':
         save(s);
         break;
+    }
+  }
+
+  private crewTalk = new Map<number, { text: string; t: number }>();
+
+  /** 社員が しゃべる（種類ごとの せりふ。M2.1：奥さん「社員にも個性がほしい」） */
+  private crewSay(sid: number, when: 'probe' | 'dig' | 'found') {
+    const m = this.s.m;
+    const cr = m?.crew.find((x) => x.sid === sid);
+    if (!cr) return;
+    const T = STAFF_TALK[cr.type];
+    const heavy = when === 'dig' && isMachine(cr.tool) && T.heavy;
+    const list = heavy ? T.heavy! : T[when];
+    if (!list.length) return;
+    this.crewTalk.set(sid, { text: list[Math.floor(Math.random() * list.length)], t: 0 });
+  }
+
+  /** 小さい吹き出し（x, y は しっぽの先） */
+  private talkBubble(str: string, x: number, y: number, alpha = 1, size = 11) {
+    const c = this.ctx;
+    c.save();
+    c.globalAlpha = Math.max(0, Math.min(1, alpha));
+    const lines = wrap(c, str, 170, size);
+    c.font = `600 ${size}px "Klee One", sans-serif`;
+    const w = Math.min(184, Math.max(...lines.map((l) => c.measureText(l).width)) + 16);
+    const h = lines.length * (size + 4) + 10;
+    const bx = Math.max(6, Math.min(W - 6 - w, x - w / 2));
+    const by = y - 8 - h;
+    this.pen.rect(bx, by, w, h, { fill: '#ffffff', lw: 1.6 }, 8);
+    this.pen.poly([x - 5, by + h - 1, x + 5, by + h - 1, x, y], { fill: '#ffffff', lw: 1.6 });
+    c.fillStyle = '#ffffff';
+    c.fillRect(x - 4, by + h - 3, 8, 3);
+    lines.forEach((l, i) => text(c, l, bx + w / 2, by + 5 + (size + 4) * (i + 0.5), size, INK));
+    c.restore();
+  }
+
+  /** 前の晩：社員とバイトが ならぶ。順番に「お疲れさまでした」（M2.1：奥さん） */
+  private drawCrewLine(gy: number) {
+    const s = this.s;
+    const c = this.ctx;
+    const people: Staff[] = [...s.staff, ...s.baito];
+    if (!people.length) return;
+    const step = Math.min(46, (W - 200) / people.length);
+    const xs = people.map((_, i) => 206 + i * step);
+    people.forEach((p, i) => {
+      drawYukio(this.pen, xs[i], gy + 6, 1.15, { walk: 0, pose: 'stand', ph: 0, look: STAFF_LOOK[p.type] });
+      text(c, p.name, xs[i], gy + 20, 10, INK);
+      text(c, `${yearsOf(s, p)}年目`, xs[i], gy + 33, 9, '#7a6a5a');
+    });
+    // しゃべる人は 3秒ごとに交代
+    const k = Math.floor(this.screenT / 3);
+    const i = (k + s.mornings) % people.length;
+    const p = people[i];
+    const nextMonth = monthOf(s);
+    const list = p.leaving ? LEAVING_TALK : p.type === 'baito' && nextMonth === 2 ? EXAM_TALK : STAFF_TALK[p.type].night;
+    const line = list[(k + s.mornings * 7 + p.id) % list.length];
+    const t = this.screenT % 3;
+    this.talkBubble(line, xs[i], gy - 72, Math.min(1, t * 5, (3 - t) * 5));
+  }
+
+  // ---- 社員の場面（「来月で辞めます」・最後の出勤・バイトの卒業・スパイ。M2.1：奥さん「辞めるときの演出がほしい」）
+
+  private farewells: Notice[] = [];
+  private fwIdx = 0;
+
+  private drawFarewell() {
+    const n = this.farewells[this.fwIdx];
+    if (!n) {
+      this.advanceQueue();
+      return;
+    }
+    const c = this.ctx;
+    const H = this.H;
+    this.sky('#252a3d', '#4a4f66');
+    const head: Record<string, string> = { announce: '話がある', bye: '最後の出勤', graduate: '卒業', spy: 'ある朝' };
+    text(c, head[n.kind] ?? '', W / 2, 46, 22, '#fff');
+    const gy = H * 0.66;
+    c.fillStyle = '#3a3f55';
+    c.fillRect(-20, gy, W + 40, H);
+    if (n.kind === 'spy') {
+      // ロッカーと 落ちていた社員証
+      this.pen.rect(W / 2 - 50, gy - 170, 100, 170, { fill: '#8a93a3', lw: 2.5 }, 4);
+      this.pen.line(W / 2, gy - 170, W / 2, gy, { lw: 2 });
+      for (const dx of [-30, 20]) this.pen.rect(W / 2 + dx, gy - 150, 12, 4, { fill: '#5a6270', lw: 1.2 }, 1);
+      c.save();
+      c.translate(W / 2 + 70, gy + 26);
+      c.rotate(-0.3);
+      this.pen.rect(-26, -16, 52, 34, { fill: '#ffffff', lw: 2 }, 4);
+      this.pen.rect(-26, -16, 52, 9, { fill: '#5a6270', lw: 1.6 }, 2);
+      text(c, 'しばれ堂', 0, 6, 10, INK);
+      c.restore();
+    } else if (n.type) {
+      const sc = 2.6;
+      const bob = n.kind === 'graduate' ? Math.abs(Math.sin(this.time * 4)) * 4 : 0;
+      drawYukio(this.pen, W / 2, gy + 4 - bob, sc, { walk: 0, pose: 'stand', ph: 0, look: STAFF_LOOK[n.type] });
+      if (n.kind === 'bye' || n.kind === 'graduate') {
+        // 花束
+        this.pen.line(W / 2 + 26, gy - 40, W / 2 + 34, gy - 90, { stroke: '#3f7a4a', lw: 3 });
+        for (const [dx, dy, col] of [[0, 0, '#e8743b'], [10, 6, '#f2b544'], [-8, 8, '#e89ab0'], [4, 14, '#ffffff']] as [number, number, string][])
+          this.pen.circle(W / 2 + 34 + dx, gy - 96 + dy, 7, { fill: col, lw: 1.4 });
+      }
+    }
+    // ことば
+    if (n.say && this.screenT > 0.4) {
+      const lines = n.say.split('\n').flatMap((l) => wrap(c, l, W - 80, 16));
+      const bh = 26 + lines.length * 26;
+      const by = Math.min(gy - 190 - bh, H * 0.42 - bh);
+      this.pen.rect(24, Math.max(80, by), W - 48, bh, { fill: CREAM, lw: 2.5 }, 14);
+      lines.forEach((l, i) => text(c, l, 44, Math.max(80, by) + 22 + i * 26, 16, INK, 'left'));
+    }
+    const name = n.type === 'baito' ? `バイトの ${n.who}さん（${n.years ?? 1}年目）` : `${n.who}さん（${n.years ?? 1}年目）`;
+    if (n.kind !== 'spy') text(c, name, W / 2, gy + 30, 15, '#fff');
+    text(c, n.text, W / 2, gy + 58, 12, '#cfd3e0');
+    if (this.screenT > 1.2) {
+      const label: Record<string, string> = { announce: 'わかった…', bye: 'お疲れさまでした！', graduate: 'がんばってね！', spy: 'え…' };
+      this.button(label[n.kind] ?? 'つぎへ', W / 2 - 100, H - 84, 200, 54, () => this.advanceQueue(), n.kind === 'spy' ? '#5a5f68' : '#3f7a8a', 19);
     }
   }
 
@@ -436,6 +582,10 @@ export class Game {
     if (fired) this.queue.push('kubi');
     if (s.spring) this.queue.push('spring', 'review');
     if (s.promo && s.phase !== 'retired') this.queue.push('jirei');
+    // 社員の「来月で辞めます」・最後の出勤・バイトの卒業（M2.1：奥さん「辞めるときの演出がほしい」）
+    this.farewells = s.phase === 'retired' ? [] : s.notices.filter((n) => SCENE_KINDS.includes(n.kind));
+    this.fwIdx = 0;
+    for (let i = 0; i < this.farewells.length; i++) this.queue.push('farewell');
     if (s.offer && s.phase !== 'retired') this.queue.push('offer');
     this.queue.push(s.phase === 'retired' ? 'retired' : 'night');
     this.go(this.queue.shift()!);
@@ -450,6 +600,7 @@ export class Game {
       this.s.promo = null;
       save(this.s);
     }
+    if (this.screen === 'farewell') this.fwIdx++;
     this.go(this.queue.shift() ?? 'night');
   }
 
@@ -501,6 +652,9 @@ export class Game {
         break;
       case 'jirei':
         this.drawJirei();
+        break;
+      case 'farewell':
+        this.drawFarewell();
         break;
     }
     c.restore();
@@ -567,7 +721,7 @@ export class Game {
     const has = this.s.mornings > 0 && this.s.phase !== 'retired';
     this.button(has ? 'つづきから' : 'はじめる', W / 2 - 110, H - 130, 220, 56, () => this.resume(), '#d9534a', 22);
     if (has) {
-      text(c, `${this.s.year + 1}年目 ${weekName(this.s.week)}・雪夫 ${ageOf(this.s)}歳`, W / 2, H - 56, 14, INK);
+      text(c, `${this.s.year + 1}年目 ${dayName(this.s.dates[this.s.week])}・冬野店長`, W / 2, H - 56, 14, INK);
     }
     // 最初の説明を もう一度見る
     this.pen.rect(10, 10, 74, 30, { fill: 'rgba(255,255,255,0.85)', lw: 2 }, 8);
@@ -591,8 +745,9 @@ export class Game {
   private introPage = 0;
   private introBack = false;
   private static INTRO: { lines: string[]; scene: 'store' | 'buried' | 'dig' | 'flags' | 'paper' }[] = [
-    { lines: ['北海道の、雪の多い町。', '冬野雪夫、40歳。', 'コンビニの 雇われ店長。'], scene: 'store' },
-    { lines: ['この町では、ひと晩で', '店が まるごと 雪に埋もれる。'], scene: 'buried' },
+    // M2.1：はじめの2枚は 奥さんの文
+    { lines: ['冬野雪夫（40歳）、', '北の大地で', 'コンビニの店長になる――'], scene: 'store' },
+    { lines: ['厳しい冬。コンビニを開店するには、', '雪に埋まった店を 見つけて', '掘り起こすことから 業務は始まる――'], scene: 'buried' },
     { lines: ['朝 6:00 の開店までに、', '自分の店を 探して 掘りあてろ。'], scene: 'dig' },
     { lines: ['目印は、雪の上に出ている', '自分の店の のぼり旗と 看板。', '灰色の旗は よその店。'], scene: 'flags' },
     { lines: ['遅れたら、本部に 始末書。', '60歳の定年まで、', '20回の冬を のりきれ。'], scene: 'paper' },
@@ -699,8 +854,8 @@ export class Game {
     this.sky('#141c33', '#34466a');
     this.snowfall(0.85);
     // 見出し
-    text(c, `${s.year + 1}年目　${weekName(s.week)}`, 20, 30, 20, '#fff', 'left');
-    text(c, `雪夫 ${ageOf(s)}歳`, 20, 58, 15, '#cfe0f0', 'left');
+    text(c, `${s.year + 1}年目　${dayName(s.dates[s.week])}の前の晩`, 20, 30, 20, '#fff', 'left');
+    text(c, `冬野店長（定年まで あと${BAL.career.endAge - ageOf(s)}年）`, 20, 58, 15, '#cfe0f0', 'left');
     text(c, `${CHAINS[s.chain].name} ${TOWNS[s.town]}店（${BAL.ranks[s.rank].name}）`, 20, 82, 15, '#cfe0f0', 'left');
     this.gyosekiBar(20, 100, 220, s.gyoseki, '#cfe0f0');
     this.muteButton();
@@ -725,11 +880,12 @@ export class Game {
     drawStoreFront(this.pen, W / 2 - 40, gy, 170, s.chain, 0.4, true);
     drawPart(this.pen, 80, gy + 4, 1.5, s.chain, Math.abs(Math.sin(this.time * 9)) * (this.screenT < 2 ? 1 : 0));
     drawYukio(this.pen, 132, gy + 4, 1.4, { walk: 0, pose: 'stand', ph: 0 });
+    this.drawCrewLine(gy);
     // ふきだし（天気）
     const bx = 24;
     const by = Math.max(H * 0.3, ny);
     const bw = W - 48;
-    const lines = wrap(c, s.forecast, bw - 110, 17);
+    const lines = wrap(c, s.forecast, bw - 132, 17);
     const bh = Math.max(96, 44 + lines.length * 24);
     this.pen.rect(bx, by, bw, bh, { fill: CREAM, lw: 2.5 }, 14);
     this.pen.poly([bx + 50, by + bh - 1, bx + 66, by + bh + 22, bx + 78, by + bh - 1], { fill: CREAM, lw: 2.5 });
@@ -795,7 +951,7 @@ export class Game {
       text(c, t.name, x + 48, y + 14, t.name.length > 7 ? 11 : 12.5, INK, 'left');
       const ef = toolEffect(s.gear[t.slot], id);
       text(c, ef.line, x + 48, y + 32, 10, ef.up ? '#3f7a4a' : '#7a6a5a', 'left');
-      if (have) text(c, mine ? '雪夫が使用中' : `持っている ×${have}`, x + 48, y + 48, 10, '#a8471c', 'left');
+      if (have) text(c, mine ? '冬野店長が使用中' : `持っている ×${have}`, x + 48, y + 48, 10, '#a8471c', 'left');
       const ok = s.money >= t.price;
       const bw = 70;
       const bx = x + cw - bw - 6;
@@ -814,7 +970,7 @@ export class Game {
           }
           this.sfx.coin();
           const used = s.gear[t.slot] === id;
-          this.shopMsg = { text: used ? `${t.name}を買った！ 雪夫が使う` : `${t.name}を買った（倉庫へ。バックヤードで持たせる）`, t: 2.2 };
+          this.shopMsg = { text: used ? `${t.name}を買った！ 冬野店長が使う` : `${t.name}を買った（倉庫へ。バックヤードで持たせる）`, t: 2.2 };
           save(s);
         },
       });
@@ -849,7 +1005,7 @@ export class Game {
     const people: { id: number; name: string; sub: string; sub2: string; look: typeof YUKIO_LOOK }[] = [
       {
         id: 0,
-        name: '冬野 雪夫（店長）',
+        name: `冬野店長（${s.year + 1}年目）`,
         sub: `探す：${TOOLS[s.gear.search].name}`,
         sub2: `掘る：${TOOLS[s.gear.dig].name}`,
         look: YUKIO_LOOK,
@@ -859,8 +1015,8 @@ export class Game {
         const T = STAFF_TYPES[st.type];
         return {
           id: st.id,
-          name: `${st.name}さん（${T.name}）`,
-          sub: `${st.tool ? TOOLS[st.tool].name : '道具なし'} → ${role}`,
+          name: `${st.name}（${yearsOf(s, st)}年目）${T.name}`,
+          sub: st.leaving ? `${st.tool ? TOOLS[st.tool].name : '道具なし'} → ${role}・もうすぐ辞める` : `${st.tool ? TOOLS[st.tool].name : '道具なし'} → ${role}`,
           sub2: `速さ ×${speedOf(st).toFixed(1)}　${T.note}　${st.worked}朝`,
           look: STAFF_LOOK[st.type],
         };
@@ -882,6 +1038,14 @@ export class Game {
         }, '#8a7a6a', 12);
       }
       y += rowH;
+    }
+    // バイト（雪かきはしない。道具は持たない）
+    for (const b of s.baito) {
+      this.pen.rect(12, y, W - 24, 44, { fill: '#f7eef2', lw: 2 }, 10);
+      drawYukio(this.pen, 40, y + 40, 0.6, { walk: 0, pose: 'stand', ph: 0, look: STAFF_LOOK.baito });
+      text(c, `${b.name}（${yearsOf(s, b)}年目）バイト・${nenName(b)}`, 66, y + 14, 13, INK, 'left');
+      text(c, `雪かきはしない。いると売上 +${Math.round(BAL.baito.salesUp * 100)}%（2月は試験で休み）`, 66, y + 32, 10, '#7a6a5a', 'left');
+      y += 50;
     }
     if (!s.staff.length) {
       wrap(c, 'まだ社員はいない。本部の評価が高く、時間内の朝が続くと、本部が履歴書を送ってくれる。', W - 48, 12).forEach((l, i) =>
@@ -922,7 +1086,7 @@ export class Game {
         },
       });
     });
-    text(c, `歴代の社員 ${s.alumni.length}人`, 20, H - 90, 11, '#ddd8f0', 'left');
+    text(c, `これまでの仲間 ${s.alumni.length}人`, 20, H - 90, 11, '#ddd8f0', 'left');
     this.button('店にもどる', W / 2 - 90, H - 66, 180, 50, () => {
       this.yardSell = false;
       this.go('night');
@@ -950,7 +1114,7 @@ export class Game {
       c.fillText(str, x, y);
     };
     ft('本部より', 20, 26, 13, '#5a5244');
-    ft('応援の社員を 1名 送ります。履歴書から選んでください。', 20, 48, 13, '#1a1a1a', 'left', 600);
+    ft('応募が ありました。1名 採用してください。', 20, 48, 13, '#1a1a1a', 'left', 600);
     const top = 66;
     const ch = Math.min(168, (H - top - 90) / 3);
     o.forEach((st, i) => {
@@ -975,17 +1139,23 @@ export class Game {
       c.restore();
       const lx = 100;
       ft(`氏名　${st.name}`, lx, y + 36, 15, '#1a1a1a', 'left', 700);
-      ft(`${T.name}`, lx, y + 58, 12, '#33507a', 'left', 600);
-      // 速さ
-      ft('速さ', lx, y + 78, 11, '#444');
-      c.fillStyle = '#e8e4da';
-      c.fillRect(lx + 30, y + 73, 110, 10);
-      c.fillStyle = '#3f7a4a';
-      c.fillRect(lx + 30, y + 73, (110 * T.speed) / 1.4, 10);
-      ft(T.grow ? `×${T.speed}（育つ）` : `×${T.speed}`, lx + 146, y + 78, 11, '#444');
+      const baito = st.type === 'baito';
+      ft(baito ? `アルバイト（${nenName(st)}）` : `社員（${T.name}）`, lx, y + 58, 12, baito ? '#a8476a' : '#33507a', 'left', 600);
+      if (baito) {
+        // バイトは雪かきをしない。売上が上がる
+        ft(`いると 売上 +${Math.round(BAL.baito.salesUp * 100)}%（雪かきは しない）`, lx, y + 78, 11, '#444');
+      } else {
+        // 速さ
+        ft('速さ', lx, y + 78, 11, '#444');
+        c.fillStyle = '#e8e4da';
+        c.fillRect(lx + 30, y + 73, 110, 10);
+        c.fillStyle = '#3f7a4a';
+        c.fillRect(lx + 30, y + 73, (110 * T.speed) / 1.4, 10);
+        ft(T.grow ? `×${T.speed}（育つ）` : `×${T.speed}`, lx + 146, y + 78, 11, '#444');
+      }
       ft(`特技：${T.note}`, lx, y + 98, 11, '#444');
       if (h > 130) {
-        const pr = wrap(c, `「${STAFF_PR[st.type]}」`, W - 140, 11);
+        const pr = wrap(c, `「${STAFF_PR[baito ? st.school ?? 'koko' : st.type]}」`, W - 140, 11);
         pr.slice(0, 2).forEach((l, k) => ft(l, lx, y + 118 + k * 15, 11, '#5a5244'));
       }
       this.button('この人に', W - 106, y + 8, 80, 30, () => {
@@ -1197,6 +1367,8 @@ export class Game {
           pole: poleColor(cr.tool),
         });
       text(c, cr.name, qx, qy - cs * 1.3, 10, '#fff', 'center', INK);
+      const tk = this.crewTalk.get(cr.sid);
+      if (tk) this.talkBubble(tk.text, qx, qy - cs * 1.3 - 10, Math.min(1, tk.t * 6, (2.4 - tk.t) * 4));
     });
     // 雪夫
     const pose = m.probing ? 'probe' : m.holding && !m.walk && m.digCell >= 0 ? 'dig' : 'stand';
@@ -1246,7 +1418,7 @@ export class Game {
     const k = Math.min(1, (m.clock - BAL.clock.start) / (BAL.clock.open - BAL.clock.start));
     this.pen.rect(132, 46, 120, 12, { fill: '#dfe6ee', lw: 1.8 }, 6);
     if (k > 0.02) this.pen.rect(132, 46, 120 * k, 12, { fill: late ? RED : k > 0.75 ? '#f2b544' : '#6aa6d8', lw: 1.8 }, 6);
-    text(c, weekName(s.week), W - 26, 26, 13, INK, 'right');
+    text(c, dayName(s.dates[s.week]), W - 26, 26, 13, INK, 'right');
     text(c, `雪：${SNOW_NAME[m.snow]}`, W - 26, 48, 13, '#33507a', 'right');
     text(c, `評価 ${Math.round(s.gyoseki)}`, W - 26, 68, 12, s.gyoseki < 30 ? RED : '#7a6a5a', 'right');
   }
@@ -1271,9 +1443,16 @@ export class Game {
       return;
     }
     let hint: string[];
+    // パートさんは「手伝いに行こうか？」と言ったが…（M2.1：奥さん「実際は来ない」）
+    if (s.partHelp && this.screenT < 4.5) {
+      drawPart(this.pen, 46, y + h / 2 + 26, 0.95, s.chain, 0);
+      text(c, `パートの ${s.part}さん「手伝いに行こうか？」`, 84, y + h / 2 - 12, 14, INK, 'left');
+      if (this.screenT > 1.6) text(c, '……来なかった。', 84, y + h / 2 + 14, 15, '#7a6a5a', 'left');
+      return;
+    }
     if (m.found && !m.opened) hint = ['店が見つかった！', '「入口」を長押しで掘って 開店'];
     else if (m.crew.length && s.staff.every((st) => st.worked < 2))
-      hint = ['社員は 自分で動いてくれる', '探す係（ゾンデ棒）：あちこち刺す', '掘る係：雪夫が掘りはじめたマスを 掘りつづける'];
+      hint = ['社員は 自分で動いてくれる', '探す係（ゾンデ棒）：あちこち刺す', '掘る係：冬野店長が掘りはじめたマスを 掘りつづける'];
     else if (m.cells.some((x) => x.near !== null) && s.mornings < 40 && m.probes < 3)
       hint = ['金属探知機：刺したマスの まわり2マスに', '店があれば ！、なければ ○'];
     else if (s.mornings < 3 && (!this.usedProbe || !this.usedDig))
@@ -1325,7 +1504,8 @@ export class Game {
     const from = r.closed ? '' : r.late > 0 ? clockText(r.openAt) : '6:00';
     text(c, r.closed ? '本日の売上（臨時休業）' : `本日の売上（${from}〜翌1:00 営業）`, 30, 32, 12, '#7a6a5a', 'left');
     text(c, yen(r.sales), W / 2, 58, 30, r.lost > 0 ? INK : '#3f9a5a');
-    text(c, r.lost > 0 ? `いつもの日 ${yen(r.full)} → 遅れで −${yen(r.lost)}` : 'いつもどおりの売上', W / 2, 84, 12, r.lost > 0 ? RED : '#3f9a5a');
+    const up = r.salesUp > 0 ? `（バイト${r.baito}人で +${Math.round(r.salesUp * 100)}%）` : '';
+    text(c, r.lost > 0 ? `いつもの日 ${yen(r.full)}${up} → 遅れで −${yen(r.lost)}` : `いつもどおりの売上${up}`, W / 2, 84, 12, r.lost > 0 ? RED : '#3f9a5a');
     // 雪夫のお給料（M1）。早く見つけた分だけ 手当がつく
     const payTxt = r.payBonus > 0 ? `お給料 ${yen(r.payBase)} ＋ 早開け手当 ${yen(r.payBonus)}（${r.early}分）` : `お給料 ${yen(r.payBase)}`;
     text(c, payTxt, W / 2, 106, 12, '#33507a');
@@ -1534,7 +1714,7 @@ export class Game {
       c.save();
       c.globalAlpha = a;
       text(c, '今年も お疲れさまでした。', W / 2, 124, 22, '#fff', 'center', INK);
-      text(c, `雪夫 ${w.age}歳の冬が 終わった`, W / 2, 158, 14, '#fff', 'center', 'rgba(30,40,60,0.7)');
+      text(c, `冬野店長、${(w.year ?? 0) + 1}年目の冬が 終わった`, W / 2, 158, 14, '#fff', 'center', 'rgba(30,40,60,0.7)');
       c.restore();
     }
     if (t > 2.6) this.button('1年の 振り返り', W / 2 - 100, H - 88, 200, 56, () => this.advanceQueue(), '#d9708a', 20);
@@ -1593,7 +1773,8 @@ export class Game {
     const rowH = 30;
     const sheets = w.papers.s1 + w.papers.s2 + w.papers.s3 + w.papers.s4 + w.papers.s5 + w.papers.kyugyo;
     const rows: [string, string][] = [
-      ['被評価者', `冬野　雪夫（${w.age}歳）`],
+      ['被評価者', `冬野　雪夫　店長（${(w.year ?? 0) + 1}年目）`],
+      ['定年まで', `あと ${BAL.career.endAge - w.age - 1}年`],
       ['所　　属', `${CHAINS[w.chain ?? s.chain].name}　${TOWNS[w.town ?? s.town]}店　店長`],
       ['評価期間', `12月〜2月（開店 ${BAL.career.weeks}回）`],
       ['定刻開店', `${w.papers.none}回 ／ ${BAL.career.weeks}回`],
@@ -1693,7 +1874,7 @@ export class Game {
       ['働いた店', `${s.stores}店`],
       ['栄転', `${s.promos}回（最後は ${BAL.ranks[s.rank].name}）`],
       ['クビ', `${s.kubi}回`],
-      ['いっしょに働いた社員', `${s.alumni.length + s.staff.length}人`],
+      ['いっしょに働いた仲間', `${s.alumni.length + s.staff.length + s.baito.length}人`],
       ['始末書なしの日', `${s.papers.none}日`],
       ['遅れた時間', lateText(s.lateTotal)],
       ['20年の売上', yen(s.salesTotal)],

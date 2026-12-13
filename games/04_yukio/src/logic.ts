@@ -26,9 +26,9 @@ import {
   salesShare,
   walkSpeed,
 } from './balance';
-import { CHAINS, CHAT_ODDS, CHATTER, FORECAST, KINDS, LINES, type Feel, type ObjKind, SURNAMES, TOWNS, dirName } from './data/world';
+import { CHAINS, CHAT_ODDS, CHATTER, FORECAST, KINDS, LINES, QUIT_WHY, type Feel, type ObjKind, SURNAMES, TOWNS, dirName } from './data/world';
 
-export const SAVE_VERSION = 3; // M2：お金・道具・社員・店の格（2 のセーブは migrate で引きつぐ）
+export const SAVE_VERSION = 4; // M2.1：1冬6朝（日付）・アルバイト・辞める予告（2・3 のセーブは migrate で引きつぐ）
 
 export interface Obj {
   kind: ObjKind;
@@ -74,6 +74,13 @@ export interface Staff {
   /** 来た朝（s.mornings）と、いっしょに働いた朝の数 */
   since: number;
   worked: number;
+  /** 来た年（s.year）。「工藤（3年目）」の表記に使う */
+  year: number;
+  /** アルバイト（type 'baito'）の学校と学年（高校1〜3年、大学1〜4年） */
+  school?: 'koko' | 'daigaku';
+  nen?: number;
+  /** 「来月で辞めます」と言った人：この月（BAL.months の番号。3 は春）になったら辞める */
+  leaving?: { month: number; why: string };
 }
 /** 辞めた（去った）社員。歴代の社員名簿 */
 export interface Alumnus {
@@ -84,9 +91,14 @@ export interface Alumnus {
 }
 /** 前の晩に出す知らせ（社員が来た・辞めた・減らされた・ついてきた、栄転） */
 export interface Notice {
-  kind: 'quit' | 'cut' | 'follow' | 'stay' | 'hired';
+  /** announce：辞めると言われた、bye：最後の出勤、graduate：バイトの卒業、spy：謎の新人が来なくなった（この4つは場面を出す） */
+  kind: 'quit' | 'cut' | 'follow' | 'stay' | 'hired' | 'announce' | 'bye' | 'graduate' | 'spy' | 'info';
   text: string;
   who?: string;
+  /** 場面で出す 本人の言葉と、絵のための種類・「○年目」 */
+  say?: string;
+  type?: StaffType;
+  years?: number;
 }
 
 /** 朝の雪原にいる社員 */
@@ -193,6 +205,10 @@ export interface MorningResult {
   town: number;
   /** 書類の文を選ぶための乱数 */
   pick: number;
+  /** 日付（月×100＋日。12月8日 は 8、1月28日 は 128）と、来ていたバイトの数と 売上の上がり分（割合） */
+  date: number;
+  baito: number;
+  salesUp: number;
   /** お給料（M1）：基本給・早開け手当（円）と、早く見つけた分 */
   payBase: number;
   payBonus: number;
@@ -260,6 +276,10 @@ export interface State {
   notices: Notice[];
   /** 栄転したとき（評価書のあとに辞令を出す。見たら null） */
   promo: { from: number; to: number } | null;
+  /** M2.1：この冬の6朝の日付（月×100＋日）、アルバイト、パートさんが「手伝いに行こうか」と言ったか */
+  dates: number[];
+  baito: Staff[];
+  partHelp: boolean;
   /** あしたの雪と、パートさんの一言 */
   nextSnow: Snow;
   forecast: string;
@@ -315,6 +335,9 @@ export function newState(seed = 1): State {
     offer: null,
     notices: [],
     promo: null,
+    dates: [],
+    baito: [],
+    partHelp: false,
     nextSnow: 'light',
     forecast: '',
     phase: 'night',
@@ -324,20 +347,63 @@ export function newState(seed = 1): State {
   };
   s.town = ri(s, TOWNS.length);
   s.part = pickOf(s, SURNAMES);
+  s.dates = planDates(s);
   planNight(s);
   return s;
 }
 
+/** この冬の日付：12月・1月・2月から 2日ずつ、ばらばらに選んで並べる（M2.1：奥さん） */
+export function planDates(s: State): number[] {
+  const out: number[] = [];
+  BAL.months.forEach((mo, i) => {
+    const days = new Set<number>();
+    while (days.size < BAL.perMonth) days.add(1 + ri(s, mo.days));
+    [...days].sort((a, b) => a - b).forEach((d) => out.push(i * 100 + d));
+  });
+  return out;
+}
+
+/** 日付の名前（12月8日） */
+export function dayName(code: number): string {
+  return `${BAL.months[Math.floor(code / 100)].name}${code % 100}日`;
+}
+
+/** いまの朝の月（0：12月、1：1月、2：2月） */
+export const monthOf = (s: State, week = s.week) => Math.floor((s.dates[Math.min(week, s.dates.length - 1)] ?? 0) / 100);
+
+/** 社員・バイトの「○年目」 */
+export const yearsOf = (s: State, st: Staff) => s.year - (st.year ?? s.year) + 1;
+
+/** 学年の名前（高校2年） */
+export const nenName = (st: Staff) => (st.school === 'daigaku' ? `大学${st.nen}年` : `高校${st.nen}年`);
+
 /** セーブから戻す（2 の版は 道具と社員なしで引きつぐ。ほかの版なら最初から） */
 export function migrate(raw: unknown): State | null {
   const o = raw as Partial<State> | null;
-  if (!o || (o.v !== SAVE_VERSION && o.v !== 2)) return null;
+  if (!o || (o.v !== SAVE_VERSION && o.v !== 2 && o.v !== 3)) return null;
   const s = newState(o.seed ?? 1);
-  const old = o.v === 2;
+  const v = o.v;
   Object.assign(s, o);
-  if (old) {
+  if (v === 2) {
     // M0.2 までは 3冬目から 7×10（ふつうの店）だった
     s.rank = s.mornings >= 24 ? 1 : 0;
+  }
+  if (v === 2 || v === 3) {
+    // M2.1：1冬が 12週 → 6朝（日付）。大学生バイトは アルバイトへ
+    s.dates = planDates(s);
+    s.week = Math.min(BAL.career.weeks - 1, Math.floor(s.week / 2));
+    s.baito = [];
+    s.partHelp = false;
+    for (const st of s.staff.slice()) {
+      st.year ??= s.year - Math.floor(st.worked / BAL.career.weeks);
+      if ((st.type as string) === 'student') {
+        s.staff = s.staff.filter((x) => x !== st);
+        if (st.tool) s.storage.push(st.tool);
+        s.baito.push({ ...st, type: 'baito', tool: null, school: 'daigaku', nen: 2 });
+      }
+    }
+    if (s.offer) s.offer = s.offer.filter((x) => (x.type as string) !== 'student').map((x) => ({ ...x, year: s.year }));
+    if (s.offer && !s.offer.length) s.offer = null;
     s.v = SAVE_VERSION;
   }
   s.events = [];
@@ -366,7 +432,14 @@ export function planNight(s: State) {
       }
     }
   }
-  s.forecast = rand(s) < CHAT_ODDS[s.nextSnow] ? pickOf(s, CHATTER) : pickOf(s, FORECAST[s.nextSnow]);
+  if (rand(s) < CHAT_ODDS[s.nextSnow]) {
+    s.forecast = pickOf(s, CHATTER);
+    s.partHelp = false;
+  } else {
+    const f = pickOf(s, FORECAST[s.nextSnow]);
+    s.forecast = f.t;
+    s.partHelp = !!f.help;
+  }
 }
 
 // ---------------------------------------------------------------- 雪原を作る
@@ -445,9 +518,8 @@ export function startMorning(s: State) {
     search: s.gear.search,
     digTool: s.gear.dig,
   };
-  // 社員（大学生バイトは 2月は試験で来ない）
-  const here = s.staff.filter((st) => !(st.type === 'student' && s.week >= 8));
-  here.forEach((st, i) => {
+  // 社員（バイトは雪かきをしない）
+  s.staff.forEach((st, i) => {
     const role = st.tool && TOOLS[st.tool].slot === 'search' ? 'search' : 'dig';
     m.crew.push({
       sid: st.id,
@@ -688,8 +760,12 @@ function finish(s: State) {
   const late = Math.max(0, Math.ceil(openAt - BAL.clock.open - 1e-9));
   const paper = paperOf(late, m.closed);
   // 売上：いつもの日の売上 × 開いていた時間に来た客の割合
+  // バイトがいると売上が上がる（2月は試験で来ない）
+  const baitoHere = monthOf(s) === 2 ? 0 : s.baito.length;
+  const up = BAL.baito.salesUp * baitoHere;
   const full =
-    Math.round((BAL.sales.base * (1 + BAL.rankSales * s.rank) * BAL.sales.snow[m.snow] * (1 + (rand(s) * 2 - 1) * BAL.sales.spread)) / 10) * 10;
+    Math.round((BAL.sales.base * (1 + BAL.rankSales * s.rank) * (1 + up) * BAL.sales.snow[m.snow] * (1 + (rand(s) * 2 - 1) * BAL.sales.spread)) / 10) *
+    10;
   const share = late > 0 ? salesShare(openAt) : 1;
   const sales = Math.round((full * share) / 10) * 10;
   const lost = full - sales;
@@ -731,6 +807,9 @@ function finish(s: State) {
     chain: s.chain,
     town: s.town,
     pick: (rand(s) * 1e9) | 0,
+    date: s.dates[s.week] ?? 0,
+    baito: baitoHere,
+    salesUp: up,
     payBase: pay.base,
     payBonus: pay.bonus,
     early: Math.floor(early),
@@ -743,7 +822,7 @@ function finish(s: State) {
   s.events.push({ t: 'result', r });
 }
 
-/** 書類を読んだあと：クビなら再就職し、社員の出入りを決めて、次の週（冬が終われば次の年）の前の晩へ */
+/** 書類を読んだあと：クビなら再就職し、社員の出入りを決めて、次の朝（冬が終われば次の年）の前の晩へ */
 export function nextWeek(s: State) {
   if (s.phase !== 'result') return;
   s.notices = [];
@@ -759,16 +838,34 @@ export function nextWeek(s: State) {
     s.streak = 0;
     // 社員は店に残る。長くいっしょに働いた人は ついてくることがある。道具は自腹なので全部持っていく
     for (const st of s.staff.slice()) {
-      if (st.worked >= S.followAfter && rand(s) < S.follow) {
+      if (!st.leaving && st.worked >= S.followAfter && rand(s) < S.follow) {
         s.notices.push({ kind: 'follow', who: st.name, text: `${st.name}さん「店長に ついていきます」` });
       } else leave(s, st, '前の店に残った', 'stay');
     }
+    baitoStay(s);
     s.staffAt = s.mornings;
   } else {
-    // ときどき辞める（理由つき）
+    // ときどき「来月で辞めます」と言われる（理由つき）。謎の新人は ある日 来なくなる
     for (const st of s.staff.slice()) {
-      if (s.mornings - st.since < S.noQuitFirst) continue;
-      if (rand(s) < S.quit * STAFF_TYPES[st.type].quit) leave(s, st, quitWhy(s, st), 'quit');
+      if (st.leaving || s.mornings - st.since < S.noQuitFirst) continue;
+      if (rand(s) >= S.quit * STAFF_TYPES[st.type].quit) continue;
+      if (st.type === 'nazo' && rand(s) < 0.6) {
+        leave(s, st, 'じつは しばれ堂のスパイだった', 'spy');
+        continue;
+      }
+      const q = pickOf(s, QUIT_WHY);
+      const mo = monthOf(s);
+      // 来月いっぱいは働く。2月に言われたら この冬いっぱい
+      st.leaving = { month: Math.min(BAL.months.length, mo + 2), why: q.why };
+      const when = mo >= BAL.months.length - 1 ? 'この冬で' : '来月で';
+      s.notices.push({
+        kind: 'announce',
+        who: st.name,
+        type: st.type,
+        years: yearsOf(s, st),
+        say: `店長、ちょっと いいですか。\n${q.say}\n${when} 辞めます。`,
+        text: `${st.name}さんが「${when} 辞めます」（${q.why}）`,
+      });
     }
     // 業績が下がると、本部が人を減らす（いちばん最近来た人から。選ばせない）
     if (s.gyoseki < S.cut && s.staff.length && s.mornings - s.staffAt >= S.cutGap) {
@@ -779,7 +876,12 @@ export function nextWeek(s: State) {
   }
   s.m = null;
   s.week++;
-  if (s.week >= BAL.career.weeks) {
+  const spring = s.week >= BAL.career.weeks;
+  // 辞めると言った人は、その月になったら（冬が終わったら）最後の出勤
+  for (const st of s.staff.slice()) {
+    if (st.leaving && (spring || monthOf(s) >= st.leaving.month)) leave(s, st, st.leaving.why, 'bye');
+  }
+  if (spring) {
     const w: Winter = {
       age: ageOf(s),
       papers: s.winter,
@@ -800,28 +902,35 @@ export function nextWeek(s: State) {
     s.spring = true;
     s.week = 0;
     s.year++;
+    s.dates = planDates(s);
     if (ageOf(s) >= BAL.career.endAge) {
       s.phase = 'retired';
       return;
     }
-    // 栄転：冬の評価が S（大きい店までは A でも）なら、同じチェーンの大きい店へ（社員もいっしょに）
+    // バイトの学年が上がる。高校3年の次は 地元の大学へ（ほかは卒業）、大学4年の次は卒業
+    for (const b of s.baito.slice()) {
+      b.nen = (b.nen ?? 1) + 1;
+      if (b.school === 'koko' && b.nen > 3) {
+        if (rand(s) < BAL.baito.toUni) {
+          b.school = 'daigaku';
+          b.nen = 1;
+          s.notices.push({ kind: 'info', who: b.name, text: `バイトの ${b.name}さんは 地元の大学に 進学。春からも よろしく！` });
+        } else graduate(s, b, '高校を 卒業して、\n春から 札幌で 働きます！');
+      } else if (b.school === 'daigaku' && b.nen > 4) graduate(s, b, '大学を 卒業して、\n就職が 決まりました！');
+    }
+    // 栄転：冬の評価が S（大きい店までは A でも）なら、同じチェーンの大きい店へ（社員もいっしょに。バイトは地元に残る）
     const g = gradeOf(w);
     if ((g === 'S' || (g === 'A' && s.rank < BAL.promoteA)) && s.rank < BAL.ranks.length - 1) {
       s.promo = { from: s.rank, to: s.rank + 1 };
       s.rank++;
       s.promos++;
       moveTown(s);
+      baitoStay(s);
     }
   }
-  // 業績がよい朝が続くと、本部が人を送ってくれる（履歴書3枚から1人選ぶ）
-  if (
-    !s.offer &&
-    s.staff.length < S.max &&
-    s.mornings >= S.firstAt &&
-    s.gyoseki >= S.arrive &&
-    s.streak >= S.streak &&
-    s.mornings - s.staffAt >= S.gap
-  ) {
+  // 業績がよい朝が続くと、本部が人を送ってくれる（履歴書3枚から1人選ぶ。バイトの子の履歴書もまじる）
+  const room = s.staff.length < S.max || s.baito.length < BAL.baito.max;
+  if (!s.offer && room && s.mornings >= S.firstAt && s.gyoseki >= S.arrive && s.streak >= S.streak && s.mornings - s.staffAt >= S.gap) {
     s.offer = [0, 1, 2].map(() => newStaff(s));
   }
   planNight(s);
@@ -834,43 +943,71 @@ function moveTown(s: State) {
   s.part = pickOf(s, SURNAMES);
 }
 
-/** 社員が去る（道具は倉庫に残る） */
-function leave(s: State, st: Staff, why: string, kind: Notice['kind']) {
+/** 店が変わると、バイトの子（地元の高校生・大学生）は 前の店に残る */
+function baitoStay(s: State) {
+  for (const b of s.baito.slice()) leave(s, b, '地元の子なので 前の店に残った', 'stay');
+}
+
+function graduate(s: State, b: Staff, say: string) {
+  leave(s, b, '卒業', 'graduate', say);
+}
+
+/** 社員・バイトが去る（道具は倉庫に残る） */
+function leave(s: State, st: Staff, why: string, kind: Notice['kind'], say?: string) {
   s.staff = s.staff.filter((x) => x !== st);
+  s.baito = s.baito.filter((x) => x !== st);
   if (st.tool) s.storage.push(st.tool);
   s.alumni.push({ name: st.name, type: st.type, worked: st.worked, why });
+  const years = yearsOf(s, st);
   const text =
     kind === 'cut'
       ? `本部より：${st.name}さんを 他店へ異動とします`
       : kind === 'stay'
-        ? `${st.name}さんは 前の店に残った`
-        : `${st.name}さんが 辞めた（${why}）`;
-  s.notices.push({ kind, who: st.name, text });
+        ? `${st.name}さんは ${why === '前の店に残った' ? '前の店に残った' : why}`
+        : kind === 'bye'
+          ? `${st.name}さんは 今日で 最後の出勤だった（${why}）`
+          : kind === 'graduate'
+            ? `バイトの ${st.name}さんが 卒業した`
+            : kind === 'spy'
+              ? `${st.name}さんが 来なくなった`
+              : `${st.name}さんが 辞めた（${why}）`;
+  const sayText =
+    kind === 'bye'
+      ? years >= 2
+        ? `店長、${years}年間、\nお世話に なりました！`
+        : '店長、短い間でしたけど、\nお世話に なりました！'
+      : kind === 'spy'
+        ? `${st.name}さんの ロッカーに、\n「しばれ堂」の 社員証が 落ちていた…`
+        : say;
+  s.notices.push({ kind, who: st.name, text, type: st.type, years, say: sayText });
 }
 
-const QUIT_WHY = ['一身上の都合', '実家の牧場を継ぐ', '南の島に移住する', 'パワハラ（相手はキタキツネ）', '腰をいためた', '結婚して札幌へ', 'ユーチューバーになる'];
-function quitWhy(s: State, st: Staff): string {
-  if (st.type === 'nazo' && rand(s) < 0.6) return 'じつは しばれ堂のスパイだった';
-  if (st.type === 'student') return rand(s) < 0.5 ? '就職が決まった' : pickOf(s, QUIT_WHY);
-  return pickOf(s, QUIT_WHY);
-}
-
-/** 履歴書1枚（種類は重みつきで選ぶ。名字は いまの社員・パートさんと かぶらない） */
+/** 履歴書1枚（種類は重みつきで選ぶ。バイトの子も まじる。名字は いまの人・パートさんと かぶらない） */
 export function newStaff(s: State): Staff {
-  const types = Object.keys(STAFF_TYPES) as StaffType[];
-  let r = rand(s) * types.reduce((a, t) => a + STAFF_TYPES[t].weight, 0);
-  let type: StaffType = types[0];
-  for (const t of types) {
-    r -= STAFF_TYPES[t].weight;
-    if (r < 0) {
-      type = t;
-      break;
+  const staffRoom = s.staff.length < BAL.staff.max;
+  const baitoRoom = s.baito.length < BAL.baito.max;
+  let type: StaffType = 'baito';
+  if (staffRoom && (!baitoRoom || rand(s) >= BAL.baito.share)) {
+    const types = (Object.keys(STAFF_TYPES) as StaffType[]).filter((t) => t !== 'baito');
+    let r = rand(s) * types.reduce((a, t) => a + STAFF_TYPES[t].weight, 0);
+    type = types[0];
+    for (const t of types) {
+      r -= STAFF_TYPES[t].weight;
+      if (r < 0) {
+        type = t;
+        break;
+      }
     }
   }
-  const used = new Set([s.part, ...s.staff.map((x) => x.name)]);
+  const used = new Set([s.part, ...s.staff.map((x) => x.name), ...s.baito.map((x) => x.name)]);
   let name = pickOf(s, SURNAMES);
   for (let i = 0; i < 10 && used.has(name); i++) name = pickOf(s, SURNAMES);
-  return { id: 0, name, type, tool: null, since: 0, worked: 0 };
+  const st: Staff = { id: 0, name, type, tool: null, since: 0, worked: 0, year: s.year };
+  if (type === 'baito') {
+    st.school = rand(s) < 0.55 ? 'koko' : 'daigaku';
+    st.nen = 1 + ri(s, st.school === 'koko' ? 2 : 3);
+  }
+  return st;
 }
 
 /** 履歴書から1人雇う（i < 0 なら見送る） */
@@ -880,7 +1017,14 @@ export function hire(s: State, i: number) {
   s.offer = null;
   s.staffAt = s.mornings;
   if (i < 0 || !o[i]) return;
-  const st = { ...o[i], id: s.nextId++, since: s.mornings, worked: 0 };
+  const st = { ...o[i], id: s.nextId++, since: s.mornings, worked: 0, year: s.year };
+  if (st.type === 'baito') {
+    if (s.baito.length >= BAL.baito.max) return;
+    s.baito.push(st);
+    s.notices.push({ kind: 'hired', who: st.name, text: `バイトの ${st.name}さん（${nenName(st)}）が来た` });
+    return;
+  }
+  if (s.staff.length >= BAL.staff.max) return;
   s.staff.push(st);
   s.notices.push({ kind: 'hired', who: st.name, text: `${st.name}さん（${STAFF_TYPES[st.type].name}）が来た` });
 }
@@ -950,7 +1094,8 @@ export type Grade = 'S' | 'A' | 'B' | 'C' | 'D';
 export function gradeOf(w: Winter): Grade {
   const n = BAL.career.weeks;
   const ok = w.papers.none;
-  let g: Grade = ok >= n ? 'S' : ok >= n - 2 ? 'A' : ok >= n - 5 ? 'B' : ok >= n - 8 ? 'C' : 'D';
+  // 6朝のうち：6回 S、5回 A、4回 B、2〜3回 C、それより下 D（M2.1：1冬 6朝）
+  let g: Grade = ok >= n ? 'S' : ok >= n - 1 ? 'A' : ok >= n - 2 ? 'B' : ok >= n - 4 ? 'C' : 'D';
   if (w.papers.kyugyo > 0 && (g === 'S' || g === 'A' || g === 'B')) g = 'C';
   if ((w.kubi ?? 0) > 0) g = 'D';
   return g;
@@ -1092,11 +1237,6 @@ function stepCrew(s: State, dt: number) {
   }
 }
 
-/** 冬の週の名前（12月第1週 など） */
-export function weekName(week: number): string {
-  const months = ['12月', '1月', '2月'];
-  return `${months[Math.floor(week / 4)]} 第${(week % 4) + 1}週`;
-}
 
 export function drain(s: State): GameEvent[] {
   const e = s.events;

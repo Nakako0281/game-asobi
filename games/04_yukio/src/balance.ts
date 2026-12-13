@@ -12,8 +12,8 @@ export const BAL = {
   //   M0.2：4×5 は簡単すぎた（奥さん 2026-12-13）。縦横1つずつ増やした
   //   M2：最初の冬（慣れるまで）だけ この広さ。そのあとは店の格（ranks）で決まる
   fields: [
-    { upto: 4, w: 5, h: 6 },
-    { upto: 12, w: 6, h: 7 },
+    { upto: 2, w: 5, h: 6 },
+    { upto: 6, w: 6, h: 7 },
   ],
   // 店の格（M2：栄転）。大きい店ほど雪原が広く、埋まっている物も多い。売上とお給料も増える
   //   冬の評価が S・A なら1つ上へ（栄転）、クビになると1つ下へ（小さい店に再就職）
@@ -23,10 +23,10 @@ export const BAL = {
     { name: '小さな店', w: 6, h: 8, depth: 1 },
     { name: 'ふつうの店', w: 7, h: 10, depth: 1 },
     { name: '国道沿いの店', w: 8, h: 11, depth: 1 },
-    { name: '駅前の大型店', w: 9, h: 12, depth: 1.05 },
-    { name: '旗艦店', w: 9, h: 14, depth: 1.1 },
-    { name: '空港の店', w: 9, h: 14, depth: 1.25 },
-    { name: '豪雪地帯の本店', w: 9, h: 14, depth: 1.4 },
+    { name: '駅前の大型店', w: 9, h: 12, depth: 1.1 },
+    { name: '旗艦店', w: 9, h: 14, depth: 1.25 },
+    { name: '空港の店', w: 9, h: 14, depth: 1.45 },
+    { name: '豪雪地帯の本店', w: 9, h: 14, depth: 1.7 },
   ],
   promoteA: 2,
   // 1格ごとに いつもの日の売上が この割合ずつ増える
@@ -34,7 +34,8 @@ export const BAL = {
 
   // お給料（M1。円）：1朝ごとに 基本給（base ＋ perRank × 店の格）＋ 早開け手当（6:00 より早く見つけた1分ごとに perEarlyMin）
   //   報酬は時間ではなく腕前で出す（docs/lessons.md）。遅れても基本給は出る（失うものはない）
-  pay: { base: 6000, perRank: 2000, perEarlyMin: 150 },
+  //   M2.1：1冬が 6朝になったので、1朝の額を 2倍にした（道具が揃う年は そのまま）
+  pay: { base: 12000, perRank: 4000, perEarlyMin: 300 },
 
   // 社員（M2）
   //   max：最大の人数。来る：業績が arrive 以上で、時間内の朝が streak 回続き、前に人が来て（減って）から gap 朝たったら
@@ -43,20 +44,26 @@ export const BAL = {
   //   辞める：1人1朝ごとに quit × 種類の倍率（来て noQuitFirst 朝のあいだは辞めない）
   //   クビのとき：followAfter 朝いっしょに働いた人は follow の割合で ついてくる。ほかは前の店に残る
   //   empty：道具を持っていない人の掘る速さ（スコップの何倍）
+  //   M2.1：1冬が 6朝になったので、朝の数で決めていたものを半分にした。辞めるときは「来月で辞めます」と先に言う
   staff: {
     max: 3,
     arrive: 95,
-    streak: 3,
-    gap: 6,
-    firstAt: 8,
+    streak: 2,
+    gap: 3,
+    firstAt: 4,
     cut: 50,
-    cutGap: 4,
-    quit: 0.02,
-    noQuitFirst: 3,
-    followAfter: 24,
+    cutGap: 2,
+    quit: 0.025,
+    noQuitFirst: 2,
+    followAfter: 12,
     follow: 0.5,
     empty: 0.5,
   },
+  // アルバイト（M2.1：奥さん「バイトは雪かきに参加せず、雇うと売上が少し上がる。高校生から大学生で、卒業したらいなくなる」）
+  //   max：最大の人数。1人いると いつもの日の売上が salesUp 増える（2月は試験で来ないので増えない）
+  //   履歴書の1枚が バイトの割合 share。春に学年が上がり、高校3年の次は toUni の割合で地元の大学へ（ほかは卒業していなくなる）。大学4年の次は卒業
+  //   地元の子なので、店が変わる（栄転・クビ）と 前の店に残る
+  baito: { max: 2, salesUp: 0.06, share: 0.35, toUni: 0.5 },
   // 埋まっている物の数（店と軽トラのほか）＝ マスの数 × density（少なくとも min）
   objects: { density: 0.13, min: 3 },
 
@@ -85,7 +92,7 @@ export const BAL = {
     heavy: { depth: 2.6, flags: 0, pole: false, rivalFlag: false },
   } as Record<Snow, { depth: number; flags: number; pole: boolean; rivalFlag: boolean }>,
   // 最初の この朝数は、必ず雪が少なく、のぼり旗も1本多く見える（奥さん：最初は必ず少量。M0.1：最初は簡単に）
-  easyFirst: 3,
+  easyFirst: 2,
   // それより後の雪の量の出やすさ
   snowOdds: { light: 0.3, normal: 0.45, heavy: 0.25 } as Record<Snow, number>,
 
@@ -102,10 +109,18 @@ export const BAL = {
   // 業績（本部の評価）。100 から始まり、0 になるとクビ
   //   遅れた朝は「減った売上の割合 × perLost」下がる（いちばん多くて maxLoss。臨時休業はこれ）
   //   時間内に開けた朝は ontime 戻る（max まで）
-  gyoseki: { start: 100, max: 100, perLost: 4.5, maxLoss: 45, ontime: 5, rehire: 80 },
+  //   M2.1：1冬が 6朝になったので、時間内の戻りを 5 → 3 にした（戻りが早いと クビが半分に減った）
+  gyoseki: { start: 100, max: 100, perLost: 4.5, maxLoss: 45, ontime: 3, rehire: 80 },
 
-  // 期間：40歳から60歳の定年まで（奥さん。あとで変えるかもしれない）。1冬は12朝（12月〜2月、1か月4週）
-  career: { startAge: 40, endAge: 60, weeks: 12 },
+  // 期間：40歳から60歳の定年まで（奥さん。あとで変えるかもしれない）
+  //   1冬は 6朝（M2.1：奥さん「12月・1月・2月の中で、ひと月に2日 ランダムな日付で。1年が6ターン」）
+  career: { startAge: 40, endAge: 60, weeks: 6 },
+  months: [
+    { name: '12月', days: 31 },
+    { name: '1月', days: 31 },
+    { name: '2月', days: 28 },
+  ],
+  perMonth: 2,
 };
 
 /** 実時間1秒で進む時計の分 */
@@ -170,7 +185,7 @@ export const SHOP: ToolId[] = ['scoop', 'take', 'dump', 'alumi', 'techo', 'carbo
 
 // ---------------------------------------------------------------- 社員（M2）
 
-export type StaffType = 'shinsotsu' | 'veteran' | 'student' | 'plow' | 'jiichan' | 'nazo';
+export type StaffType = 'shinsotsu' | 'veteran' | 'plow' | 'jiichan' | 'nazo' | 'baito';
 /**
  * 社員の種類。speed：速さ（歩く・刺す・掘る）、grow：1朝ごとに育つ分（maxSpeed まで）、quit：辞めやすさの倍率
  *   smart：探す係のとき、手がかり（扇形・旗）の中を刺す（でなければ あちこち）、weight：履歴書に来やすさ
@@ -179,12 +194,13 @@ export const STAFF_TYPES: Record<
   StaffType,
   { name: string; speed: number; grow: number; maxSpeed: number; quit: number; smart: boolean; weight: number; note: string }
 > = {
-  shinsotsu: { name: '新卒', speed: 0.6, grow: 0.02, maxSpeed: 1.3, quit: 2, smart: false, weight: 3, note: '朝ごとに育つ' },
+  shinsotsu: { name: '新卒', speed: 0.6, grow: 0.04, maxSpeed: 1.3, quit: 2, smart: false, weight: 3, note: '朝ごとに育つ' },
   veteran: { name: 'ベテラン', speed: 1.0, grow: 0, maxSpeed: 1.0, quit: 0.4, smart: true, weight: 2, note: '辞めにくい' },
-  student: { name: '大学生バイト', speed: 1.2, grow: 0, maxSpeed: 1.2, quit: 1, smart: true, weight: 2, note: '2月は試験で来ない' },
   plow: { name: '元除雪車の運転手', speed: 0.9, grow: 0, maxSpeed: 0.9, quit: 0.8, smart: false, weight: 1.5, note: '重機を持つと速い' },
   jiichan: { name: '地元のおじいちゃん', speed: 0.7, grow: 0, maxSpeed: 0.7, quit: 0.6, smart: true, weight: 1.5, note: '証言の扇形が細くなる' },
   nazo: { name: '謎の新人', speed: 1.4, grow: 0, maxSpeed: 1.4, quit: 1.5, smart: true, weight: 0.7, note: '何でもできる' },
+  // アルバイト（M2.1）：雪かきはしない。いると売上が上がる。種類の重みは使わない（BAL.baito.share で選ぶ）
+  baito: { name: 'アルバイト', speed: 0, grow: 0, maxSpeed: 0, quit: 0, smart: false, weight: 0, note: 'レジと品出し' },
 };
 /** 元除雪車の運転手が重機を持ったときの速さの倍率、地元のおじいちゃんがいるときの扇形の倍率 */
 export const PLOW_HEAVY = 1.7;

@@ -7,10 +7,10 @@ import type { Pen } from './pen';
 export const STAFF_LOOK: Record<StaffType, Look> = {
   shinsotsu: { hat: '#5cb06a', coat: '#4a8a5a', scarf: '#f2ede4', face: 'glasses' },
   veteran: { hat: '#5a4a3a', coat: '#8a5a32', scarf: '#c8a26a' },
-  student: { hat: '#e8743b', coat: '#3a3f47', scarf: '#e8743b' },
   plow: { hat: '#f2b544', coat: '#e09a2a', scarf: '#5a5a5a', face: 'helmet' },
   jiichan: { hat: '#7a3a2a', coat: '#6a6a78', scarf: '#a83a3a', face: 'beard' },
   nazo: { hat: '#22252b', coat: '#22252b', scarf: '#5a5f68', face: 'shades' },
+  baito: { hat: '#4a7fc1', coat: '#e89ab0', scarf: '#ffffff' },
 };
 export { YUKIO_LOOK };
 

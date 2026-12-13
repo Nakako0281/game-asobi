@@ -13,12 +13,17 @@ import {
   drain,
   equipStaff,
   hire,
+  monthOf,
   newState,
   newStaff,
   nextWeek,
+  planDates,
   startMorning,
   step,
 } from '../src/logic';
+
+/** 20年の朝の数（1冬 6朝 × 20） */
+const CAREER = BAL.career.weeks * (BAL.career.endAge - BAL.career.startAge);
 import { type SkillId, median, runBot } from '../tools/bot';
 
 // 20年ぶんを何度も遊ぶので、1つのテストに時間がかかる（最初に呼んだテストが Bot を回す）
@@ -86,7 +91,7 @@ describe('雪原と手がかり', () => {
   it('最初の数朝は、かならず雪が少ない（奥さん）', () => {
     const rs = play('normal').results;
     for (let i = 0; i < SEEDS; i++) {
-      const career = rs.slice(i * 240, i * 240 + BAL.easyFirst);
+      const career = rs.slice(i * CAREER, i * CAREER + BAL.easyFirst);
       for (const r of career) expect(r.snow).toBe('light');
     }
   });
@@ -101,7 +106,7 @@ describe('はじめは簡単（M0.1：奥さん「初回から枠が多すぎて
     expect(fieldOf(5, 3)).toEqual({ w: 6, h: 7 }); // 最初の冬は、格が上でも小さく
   });
   it('最初の冬は、雑な人でも 9割以上 間に合う。ふつうの人は 95%以上', () => {
-    const first = (k: SkillId) => career(k).results.filter((_, i) => i % 240 < BAL.career.weeks);
+    const first = (k: SkillId) => career(k).results.filter((_, i) => i % CAREER < BAL.career.weeks);
     expect(onTime(first('normal'))).toBeGreaterThanOrEqual(0.95);
     expect(onTime(first('rough'))).toBeGreaterThanOrEqual(0.9);
   });
@@ -188,11 +193,11 @@ describe('業績・クビ・定年', () => {
     expect(median(career('rough').kubi, (k) => k)).toBeGreaterThanOrEqual(3);
   });
 
-  it('40歳から60歳まで、1冬12朝で 240朝 遊んで定年になる', () => {
+  it('40歳から60歳まで、1冬6朝で 120朝 遊んで定年になる', () => {
     const rep = runBot({ skill: 'expert', seed: 5 });
-    expect(rep.results.length).toBe(240);
+    expect(rep.results.length).toBe(CAREER);
     expect(rep.results[0].age).toBe(40);
-    expect(rep.results[239].age).toBe(59);
+    expect(rep.results[CAREER - 1].age).toBe(59);
     expect(rep.final.phase).toBe('retired');
   });
 
@@ -218,10 +223,13 @@ describe('20年たっても「時間内にできるか」が残る（M2：栄転
       expect(v).toBeLessThanOrEqual(0.97);
     }
   });
-  it('上手な人ほど大きい店にいる（後半10年の店の格：とても上手 > ふつう > 雑）', () => {
-    const r = (['expert', 'normal', 'rough'] as SkillId[]).map((k) => avg(seg(career(k).results, 10, 20), (x) => x.rank));
-    expect(r[0]).toBeGreaterThan(r[1]);
-    expect(r[1]).toBeGreaterThan(r[2]);
+  it('腕のある人ほど大きい店にいる（後半10年の店の格：ふつう・とても上手 > 雑・道具を買わない人）', () => {
+    // M2.1：1冬 6朝だと ふつうの人も いちばん上の店に届く（そこでも 8割ほどしか間に合わない）。とても上手 と ふつう は 同じくらい
+    const r = (k: SkillId) => avg(seg(career(k).results, 10, 20), (x) => x.rank);
+    for (const top of ['expert', 'normal'] as SkillId[]) {
+      expect(r(top)).toBeGreaterThan(r('rough') + 1);
+      expect(r(top)).toBeGreaterThan(r('noshop') + 1);
+    }
   });
   it('ふつうの人は20年で3回以上 栄転する', () => {
     expect(median(career('normal').finals, (s) => s.promos)).toBeGreaterThanOrEqual(3);
@@ -234,9 +242,10 @@ describe('道具とお給料（M1）', () => {
   });
   it('最初の冬のうちに1つ目の道具が買え、ロータリー除雪車は 10〜18年目に届く（20年かけて揃う）', () => {
     for (let i = 1; i <= 3; i++) {
-      expect(runBot({ skill: 'normal', seed: i, mornings: 12 }).final.gear.dig).not.toBe('scoop');
-      expect(runBot({ skill: 'normal', seed: i, mornings: 9 * 12 }).final.gear.dig).not.toBe('rotary');
-      expect(runBot({ skill: 'normal', seed: i, mornings: 18 * 12 }).final.gear.dig).toBe('rotary');
+      const n = BAL.career.weeks;
+      expect(runBot({ skill: 'normal', seed: i, mornings: n }).final.gear.dig).not.toBe('scoop');
+      expect(runBot({ skill: 'normal', seed: i, mornings: 9 * n }).final.gear.dig).not.toBe('rotary');
+      expect(runBot({ skill: 'normal', seed: i, mornings: 18 * n }).final.gear.dig).toBe('rotary');
     }
   });
   it('お給料：遅れても基本給は出る（失うものはない）。早く見つけた分だけ手当が増え、大きい店ほど基本給が高い', () => {
@@ -269,9 +278,9 @@ describe('社員（M2）', () => {
   });
   it('辞めても道具は倉庫に残る。だれを減らすかは選ばせない（いちばん最近来た人から）', () => {
     const s = newState(5);
-    s.offer = [newStaff(s), newStaff(s)];
+    s.offer = [{ ...newStaff(s), type: 'veteran' }];
     hire(s, 0);
-    s.offer = [newStaff(s)];
+    s.offer = [{ ...newStaff(s), type: 'shinsotsu' }];
     hire(s, 0);
     s.storage.push('dump');
     equipStaff(s, s.staff[1].id, 'dump');
@@ -287,17 +296,22 @@ describe('社員（M2）', () => {
     expect(s.storage).toContain('dump');
     expect(s.alumni.map((a) => a.name)).toContain(last);
   });
-  it('大学生バイトは 2月（試験）には来ない', () => {
+  it('バイトは雪かきをしない（朝の雪原に出ない）。いると売上が上がり、2月は試験で上がらない', () => {
     const s = newState(9);
-    s.offer = [{ ...newStaff(s), type: 'student' }];
+    s.offer = [{ ...newStaff(s), type: 'baito', school: 'koko', nen: 1 }];
     hire(s, 0);
-    s.week = 9;
+    expect(s.baito.length).toBe(1);
+    expect(s.staff.length).toBe(0);
+    s.week = 0;
     startMorning(s);
     expect(s.m!.crew.length).toBe(0);
+    while (s.phase === 'morning') step(s, 1 / 10);
+    expect(s.last!.salesUp).toBeCloseTo(BAL.baito.salesUp, 6);
     s.phase = 'night';
-    s.week = 2;
+    s.week = 5; // 2月
     startMorning(s);
-    expect(s.m!.crew.length).toBe(1);
+    while ((s.phase as string) === 'morning') step(s, 1 / 10);
+    expect(s.last!.salesUp).toBe(0);
   });
   it('社員がいると、同じ腕前でも早く開けられる（探す係は刺してくれ、掘る係は いっしょに掘る）', () => {
     const open = (withStaff: boolean) => {
@@ -326,5 +340,75 @@ describe('社員（M2）', () => {
     };
     expect(open(false)).toBe(0);
     expect(open(true)).toBeGreaterThan(5);
+  });
+});
+
+describe('M2.1（奥さんの感想 2026-12-13）', () => {
+  it('1冬は 6朝。12月・1月・2月に 2日ずつ、ばらばらの日付で、順番に並ぶ', () => {
+    const s = newState(21);
+    for (let k = 0; k < 50; k++) {
+      const d = planDates(s);
+      expect(d.length).toBe(6);
+      expect(d.map((x) => Math.floor(x / 100))).toEqual([0, 0, 1, 1, 2, 2]);
+      for (let i = 1; i < 6; i++) expect(d[i]).toBeGreaterThan(d[i - 1]);
+      for (const x of d) {
+        expect(x % 100).toBeGreaterThanOrEqual(1);
+        expect(x % 100).toBeLessThanOrEqual(BAL.months[Math.floor(x / 100)].days);
+      }
+    }
+  });
+  it('社員は「来月で辞めます」と先に言い、来月いっぱい働いてから辞める', () => {
+    const s = newState(33);
+    s.offer = [{ ...newStaff(s), type: 'veteran' }];
+    hire(s, 0);
+    const st = s.staff[0];
+    st.leaving = { month: 2, why: '実家の牧場を継ぐ' }; // 12月に言われた → 1月いっぱい
+    const run = () => {
+      s.phase = 'result';
+      s.last = { fired: false } as MorningResult;
+      st.since = s.mornings; // ほかの理由で辞めないように
+      nextWeek(s);
+    };
+    s.week = 1;
+    run(); // → 1月
+    expect(monthOf(s)).toBe(1);
+    expect(s.staff).toContain(st);
+    run(); // → 1月の2日目
+    expect(s.staff).toContain(st);
+    run(); // → 2月
+    expect(s.staff).not.toContain(st);
+    expect(s.notices.some((n) => n.kind === 'bye')).toBe(true);
+  });
+  it('バイトは学年が上がり、大学4年の次の春に 卒業していなくなる。店が変わると前の店に残る', () => {
+    const s = newState(44);
+    s.offer = [{ ...newStaff(s), type: 'baito', school: 'daigaku', nen: 4 }];
+    hire(s, 0);
+    s.week = BAL.career.weeks - 1;
+    s.phase = 'result';
+    s.last = { fired: false } as MorningResult;
+    s.winter.none = 3; // 評価 C（栄転しない）
+    nextWeek(s);
+    expect(s.baito.length).toBe(0);
+    expect(s.notices.some((n) => n.kind === 'graduate')).toBe(true);
+    // クビで店が変わると、バイトは残る
+    const t = newState(45);
+    t.offer = [{ ...newStaff(t), type: 'baito', school: 'koko', nen: 1 }];
+    hire(t, 0);
+    t.phase = 'result';
+    t.last = { fired: true } as MorningResult;
+    nextWeek(t);
+    expect(t.baito.length).toBe(0);
+  });
+  it('履歴書には バイトの子も まじる（社員がいっぱいなら バイトだけ）', () => {
+    const s = newState(55);
+    const types = Array.from({ length: 300 }, () => newStaff(s).type);
+    const b = types.filter((t) => t === 'baito').length / types.length;
+    expect(b).toBeGreaterThan(0.2);
+    expect(b).toBeLessThan(0.5);
+    for (let k = 0; k < 3; k++) {
+      s.offer = [{ ...newStaff(s), type: 'veteran' }];
+      hire(s, 0);
+    }
+    for (let k = 0; k < 30; k++) expect(newStaff(s).type).toBe('baito');
   });
 });
