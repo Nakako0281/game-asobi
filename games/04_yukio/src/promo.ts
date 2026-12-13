@@ -3,6 +3,7 @@
 // （画像ファイルは使わず、すべてコードで描く。書き出した PNG は、この描画の結果）
 // 手で見たいときは npm run dev で promo.html#show を開く
 import { FONT, SNOW, drawStoreFront, drawYukio } from './render/field';
+import { STAFF_LOOK, drawMachine } from './render/gear';
 import { INK, Pen } from './render/pen';
 
 const CREAM = '#fbf6e9';
@@ -46,7 +47,7 @@ function sky(ctx: CanvasRenderingContext2D, w: number, h: number, seed: number) 
   }
 }
 
-/** Xのカード画像（1200×630）。雪に埋もれて看板だけ出ている店と、スコップで掘る雪夫 */
+/** Xのカード画像（1200×630）。雪に埋もれて看板だけ出ている店と、スコップで掘る雪夫と、ロータリー除雪車の社員（M2） */
 function card(): string {
   const W = 1200;
   const H = 630;
@@ -65,6 +66,7 @@ function card(): string {
   ctx.fillStyle = SNOW;
   ctx.fillRect(-10, gy + 68, w + 20, h);
   drawYukio(p, w - 92, gy + 22, 1.5, { walk: 0, pose: 'dig', ph: 0.3 });
+  drawMachine(p, 'rotary', w - 285, gy - 10, 1.2, 0.35, STAFF_LOOK.plow);
   ctx.restore();
   // タイトル
   text(ctx, 'コンビニは', 50, 92, 84);

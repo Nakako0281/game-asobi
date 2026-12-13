@@ -282,7 +282,25 @@ export function drawPoke(pen: Pen, p: Poke, cx: number, cy: number, chain: numbe
 }
 
 /** 雪夫（前から見た小さな姿）。(x, y) は足もと。pose：probe = ゾンデ棒を刺す、dig = スコップで掘る */
-export function drawYukio(pen: Pen, x: number, y: number, k: number, o: { walk: number; pose: 'stand' | 'probe' | 'dig'; ph: number }) {
+/** 服の色（社員は種類ごとに変える。M2） */
+export interface Look {
+  hat: string;
+  coat: string;
+  scarf: string;
+  /** 顔の特徴：めがね（謎の新人はサングラス）・ひげ（地元のおじいちゃん）・ヘルメット（元除雪車の運転手） */
+  face?: 'shades' | 'beard' | 'helmet' | 'glasses';
+}
+export const YUKIO_LOOK: Look = { hat: '#d9534a', coat: '#33507a', scarf: '#f2b544' };
+
+/** 雪夫（と社員）。tool：掘るときの道具（ママさんダンプは 大きな板） */
+export function drawYukio(
+  pen: Pen,
+  x: number,
+  y: number,
+  k: number,
+  o: { walk: number; pose: 'stand' | 'probe' | 'dig'; ph: number; look?: Look; tool?: 'scoop' | 'dump'; pole?: string },
+) {
+  const L = o.look ?? YUKIO_LOOK;
   const c = pen.ctx;
   c.save();
   c.translate(x, y);
@@ -296,14 +314,14 @@ export function drawYukio(pen: Pen, x: number, y: number, k: number, o: { walk: 
   // 道具（後ろ側）
   if (o.pose === 'probe') {
     const d = Math.max(0, Math.sin(o.ph * Math.PI)) * 10;
-    pen.line(13, -40, 13, 4 + d, { stroke: '#6b7480', lw: 2.6 });
+    pen.line(13, -40, 13, 4 + d, { stroke: o.pole ?? '#6b7480', lw: 2.6 });
   }
   // 長ぐつ
   pen.rect(-10, -9, 8, 9, { fill: '#2f3a48', lw: 1.6 }, 2);
   pen.rect(2, -9, 8, 9, { fill: '#2f3a48', lw: 1.6 }, 2);
   // ダウンジャケット
-  pen.rect(-13, -32, 26, 25, { fill: '#33507a', lw: 2 }, 9);
-  pen.line(0, -30, 0, -9, { stroke: '#22385a', lw: 1.4 });
+  pen.rect(-13, -32, 26, 25, { fill: L.coat, lw: 2 }, 9);
+  pen.line(0, -30, 0, -9, { stroke: 'rgba(0,0,0,0.3)', lw: 1.4 });
   // 制服のエプロン（チェーンの色は描き手が上から塗る）
   // 顔
   pen.circle(0, -41, 10, { fill: '#f4c9a0', lw: 2 });
@@ -316,22 +334,43 @@ export function drawYukio(pen: Pen, x: number, y: number, k: number, o: { walk: 
   c.arc(-6.5, -38, 2.2, 0, Math.PI * 2);
   c.arc(6.5, -38, 2.2, 0, Math.PI * 2);
   c.fill();
-  // ニット帽
-  pen.ellipse(0, -47, 10.5, 7, { fill: '#d9534a', lw: 1.8 }, 0, Math.PI, Math.PI * 2);
-  pen.rect(-10.5, -48, 21, 4, { fill: '#f2ede4', lw: 1.4 }, 2);
-  pen.circle(0, -56, 3.2, { fill: '#f2ede4', lw: 1.3 });
+  if (L.face === 'shades') {
+    pen.rect(-8, -44, 7, 4, { fill: '#1a1a1a', lw: 1 }, 1.5);
+    pen.rect(1, -44, 7, 4, { fill: '#1a1a1a', lw: 1 }, 1.5);
+  } else if (L.face === 'glasses') {
+    pen.circle(-3.6, -41.5, 3, { stroke: '#3b2a20', lw: 1.1 });
+    pen.circle(3.6, -41.5, 3, { stroke: '#3b2a20', lw: 1.1 });
+  } else if (L.face === 'beard') {
+    pen.ellipse(0, -34.5, 6.5, 3.6, { fill: '#eeeeee', lw: 1.2 });
+  }
+  if (L.face === 'helmet') {
+    // 安全ヘルメット
+    pen.ellipse(0, -46, 11.5, 9, { fill: L.hat, lw: 1.8 }, 0, Math.PI, Math.PI * 2);
+    pen.rect(-13, -47, 26, 3, { fill: L.hat, lw: 1.4 }, 1.5);
+  } else {
+    // ニット帽
+    pen.ellipse(0, -47, 10.5, 7, { fill: L.hat, lw: 1.8 }, 0, Math.PI, Math.PI * 2);
+    pen.rect(-10.5, -48, 21, 4, { fill: '#f2ede4', lw: 1.4 }, 2);
+    pen.circle(0, -56, 3.2, { fill: '#f2ede4', lw: 1.3 });
+  }
   // マフラー
-  pen.rect(-9, -33, 18, 4, { fill: '#f2b544', lw: 1.3 }, 2);
+  pen.rect(-9, -33, 18, 4, { fill: L.scarf, lw: 1.3 }, 2);
   // 手と道具（前側）
   if (o.pose === 'dig') {
     const a = Math.sin(o.ph * Math.PI * 2);
     const hx = 12;
     const hy = -22 + a * 4;
-    pen.line(hx, hy, hx + 6 + a * 3, hy + 22, { stroke: '#9a6a3c', lw: 2.6 });
-    pen.poly([hx + 2 + a * 3, hy + 21, hx + 12 + a * 3, hy + 21, hx + 11 + a * 3, hy + 30, hx + 3 + a * 3, hy + 30], { fill: '#b8c0c8', lw: 1.6 });
-    pen.circle(hx, hy, 3.4, { fill: '#33507a', lw: 1.4 });
+    if (o.tool === 'dump') {
+      // ママさんダンプ（大きな板で 雪を押す）
+      pen.line(hx, hy, hx + 8 + a * 3, hy + 18, { stroke: '#9a6a3c', lw: 2.4 });
+      pen.poly([hx + 2 + a * 3, hy + 16, hx + 22 + a * 3, hy + 16, hx + 24 + a * 3, hy + 30, hx + 4 + a * 3, hy + 30], { fill: '#3a7fc4', lw: 1.6 });
+    } else {
+      pen.line(hx, hy, hx + 6 + a * 3, hy + 22, { stroke: '#9a6a3c', lw: 2.6 });
+      pen.poly([hx + 2 + a * 3, hy + 21, hx + 12 + a * 3, hy + 21, hx + 11 + a * 3, hy + 30, hx + 3 + a * 3, hy + 30], { fill: '#b8c0c8', lw: 1.6 });
+    }
+    pen.circle(hx, hy, 3.4, { fill: L.coat, lw: 1.4 });
   } else if (o.pose === 'probe') {
-    pen.circle(13, -30, 3.4, { fill: '#33507a', lw: 1.4 });
+    pen.circle(13, -30, 3.4, { fill: L.coat, lw: 1.4 });
   }
   c.restore();
 }
@@ -399,12 +438,12 @@ export function drawPortrait(pen: Pen, kind: ObjKind, x: number, y: number, chai
       break;
     case 'truck':
     case 'vending':
-      drawObj(pen, { kind, x: 0, y: 0, w: 1, h: 1, found: true, ang: 0, line: '', name: '', feel: KINDS[kind].feel }, x - 26, y - 26, 52, { chain, time: 0, opened: false, idx: 0 });
+      drawObj(pen, { kind, x: 0, y: 0, w: 1, h: 1, found: true, ang: 0, line: '', name: '', feel: KINDS[kind].feel, half: 0 }, x - 26, y - 26, 52, { chain, time: 0, opened: false, idx: 0 });
       break;
     case 'deer':
     case 'fox':
     case 'bear':
-      drawObj(pen, { kind, x: 0, y: 0, w: 1, h: 1, found: true, ang: 0, line: '', name: '', feel: 'soft' }, x - 30, y - 28, 60, { chain, time: 0, opened: false, idx: 0 });
+      drawObj(pen, { kind, x: 0, y: 0, w: 1, h: 1, found: true, ang: 0, line: '', name: '', feel: 'soft', half: 0 }, x - 30, y - 28, 60, { chain, time: 0, opened: false, idx: 0 });
       break;
     default: {
       // 町の人（帽子で見分ける）

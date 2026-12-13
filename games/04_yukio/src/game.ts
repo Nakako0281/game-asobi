@@ -1,25 +1,33 @@
 // 画面・入力・演出。ルールは logic.ts、数値は balance.ts、書類の文は paper.ts
 // M0：前の晩（パートさんの天気）→ 朝（刺す・掘る・聞き込み）→ 書類 → 次の週。クビなら再就職、冬が終われば春、60歳で定年
+// M1：前の晩にホームセンター（道具を買う）。M2：バックヤード（道具を持たせる）、履歴書、朝の社員、辞令（栄転）
 // 手応え（刺す音、ざくざく、雪しぶき、判子）は最初の版から入れる（docs/lessons.md）
 import { Sfx, type SongId } from './audio';
-import { BAL, MIN_PER_SEC, STAMPERS, type Snow } from './balance';
-import { CHAINS, FEEL_NAME, KINDS, type ObjKind, TOWNS } from './data/world';
+import { BAL, MIN_PER_SEC, SHOP, STAFF_TYPES, STAMPERS, type Snow, TOOLS, type ToolId } from './balance';
+import { CHAINS, FEEL_NAME, KINDS, type ObjKind, STAFF_PR, TOWNS } from './data/world';
 import {
   type GameEvent,
   type Poke,
   type State,
   ageOf,
+  buy,
   cellXY,
   centerOf,
   clockText,
   dig,
   diggable,
   drain,
+  equipStaff,
+  equipYukio,
+  hire,
   newState,
   nextWeek,
   probe,
+  sell,
+  speedOf,
   startMorning,
   step,
+  toolRank,
   weekName,
 } from './logic';
 import { careerLine, lateText, writePaper, writeReview, yen } from './paper';
@@ -39,6 +47,7 @@ import {
   text,
   wrap,
 } from './render/field';
+import { STAFF_LOOK, YUKIO_LOOK, drawMachine, drawToolIcon, isMachine, poleColor } from './render/gear';
 import { INK, Pen } from './render/pen';
 import { clearSave, load, loadPref, save, savePref } from './save';
 
@@ -76,7 +85,8 @@ interface Btn {
   fn: () => void;
 }
 
-type Screen = 'title' | 'intro' | 'night' | 'morning' | 'result' | 'kubi' | 'spring' | 'review' | 'retired';
+type Screen = 'title' | 'intro' | 'night' | 'morning' | 'result' | 'kubi' | 'spring' | 'review' | 'retired' | 'shop' | 'yard' | 'offer' | 'jirei';
+const MINCHO = '"Noto Serif JP", "Yu Mincho", "YuMincho", "Hiragino Mincho ProN", serif';
 
 export class Game {
   private ctx: CanvasRenderingContext2D;
@@ -180,6 +190,10 @@ export class Game {
       spring: 'spring',
       review: 'spring',
       retired: 'spring',
+      shop: 'night',
+      yard: 'night',
+      offer: 'night',
+      jirei: 'spring',
     };
     this.sfx.music(song[sc]);
   }
@@ -192,6 +206,7 @@ export class Game {
       this.go('intro');
     } else if (ph === 'retired') this.go('retired');
     else if (ph === 'result') this.go('result');
+    else if (this.s.offer) this.go('offer');
     else this.go('night');
   }
 
@@ -300,14 +315,16 @@ export class Game {
     else this.probePh = 0;
     if (m.walk) this.walkPh += dt * 3;
     step(s, dt);
-    // ざくざく（掘っている間）
-    if (m.holding && !m.walk && m.digCell >= 0 && !m.opened && !m.closed) {
+    // ざくざく（掘っている間。社員が掘っていても）
+    const me = m.holding && !m.walk && m.digCell >= 0;
+    const crewCell = m.crew.find((cr) => cr.act === 'dig')?.target ?? -1;
+    if ((me || crewCell >= 0) && !m.opened && !m.closed) {
       this.digSnd -= dt;
       if (this.digSnd <= 0) {
-        const k = Math.min(1, m.held / BAL.dig.ramp);
+        const k = me ? Math.min(1, m.held / BAL.dig.ramp) : 0.4;
         this.digSnd = 0.26 - k * 0.1;
         this.sfx.dig(k);
-        const { x, y } = this.cellCenter(m.digCell);
+        const { x, y } = this.cellCenter(me ? m.digCell : crewCell);
         for (let i = 0; i < 5; i++)
           this.particles.push({ x: x + rnd(-8, 8), y: y + rnd(-6, 6), vx: rnd(-90, 90), vy: rnd(-200, -90), life: 0.5, max: 0.5, col: '#ffffff', r: rnd(2, 4) });
       }
@@ -418,6 +435,8 @@ export class Game {
     this.queue = [];
     if (fired) this.queue.push('kubi');
     if (s.spring) this.queue.push('spring', 'review');
+    if (s.promo && s.phase !== 'retired') this.queue.push('jirei');
+    if (s.offer && s.phase !== 'retired') this.queue.push('offer');
     this.queue.push(s.phase === 'retired' ? 'retired' : 'night');
     this.go(this.queue.shift()!);
   }
@@ -425,6 +444,10 @@ export class Game {
   private advanceQueue() {
     if (this.screen === 'review') {
       this.s.spring = false;
+      save(this.s);
+    }
+    if (this.screen === 'jirei') {
+      this.s.promo = null;
       save(this.s);
     }
     this.go(this.queue.shift() ?? 'night');
@@ -466,6 +489,18 @@ export class Game {
         break;
       case 'retired':
         this.drawRetired();
+        break;
+      case 'shop':
+        this.drawShop();
+        break;
+      case 'yard':
+        this.drawYard();
+        break;
+      case 'offer':
+        this.drawOffer();
+        break;
+      case 'jirei':
+        this.drawJirei();
         break;
     }
     c.restore();
@@ -666,9 +701,23 @@ export class Game {
     // 見出し
     text(c, `${s.year + 1}年目　${weekName(s.week)}`, 20, 30, 20, '#fff', 'left');
     text(c, `雪夫 ${ageOf(s)}歳`, 20, 58, 15, '#cfe0f0', 'left');
-    text(c, `${CHAINS[s.chain].name} ${TOWNS[s.town]}店`, 20, 82, 15, '#cfe0f0', 'left');
+    text(c, `${CHAINS[s.chain].name} ${TOWNS[s.town]}店（${BAL.ranks[s.rank].name}）`, 20, 82, 15, '#cfe0f0', 'left');
     this.gyosekiBar(20, 100, 220, s.gyoseki, '#cfe0f0');
     this.muteButton();
+    // 所持金（M1）
+    text(c, '所持金', W - 20, 58, 12, '#cfe0f0', 'right');
+    text(c, yen(s.money), W - 20, 80, 17, '#fff', 'right');
+    // 本部からのお知らせ（社員が来た・辞めた・減らされた・ついてきた）
+    let ny = 128;
+    const notes = s.notices.slice(-3);
+    if (notes.length) {
+      const nh = 14 + notes.length * 22;
+      this.pen.rect(20, ny, W - 40, nh, { fill: 'rgba(251,246,233,0.92)', lw: 2 }, 10);
+      notes.forEach((n, i) =>
+        text(c, n.text, 32, ny + 18 + i * 22, 13, n.kind === 'hired' || n.kind === 'follow' ? '#3f7a4a' : n.kind === 'cut' ? RED : '#5a4a3a', 'left'),
+      );
+      ny += nh + 14;
+    }
     // 店とパートさん
     const gy = H * 0.7;
     c.fillStyle = '#e8eef5';
@@ -678,7 +727,7 @@ export class Game {
     drawYukio(this.pen, 132, gy + 4, 1.4, { walk: 0, pose: 'stand', ph: 0 });
     // ふきだし（天気）
     const bx = 24;
-    const by = H * 0.3;
+    const by = Math.max(H * 0.3, ny);
     const bw = W - 48;
     const lines = wrap(c, s.forecast, bw - 110, 17);
     const bh = Math.max(96, 44 + lines.length * 24);
@@ -692,7 +741,338 @@ export class Game {
     const n = s.nextSnow === 'light' ? 1 : s.nextSnow === 'normal' ? 2 : 3;
     for (let i = 0; i < n; i++) flake(this.pen, bx + bw - 76 + i * 22 - (n - 1) * 6, by + 40, 9);
     text(c, `あしたの雪：${SNOW_NAME[s.nextSnow]}`, bx + bw - 56, by + 70, 12, '#33507a');
+    // ホームセンター（M1）とバックヤード（M2）
+    const can = SHOP.some((id) => TOOLS[id].price <= s.money && toolRank(id) > toolRank(s.gear[TOOLS[id].slot]));
+    this.button('ホームセンター', 20, H - 164, 168, 50, () => this.go('shop'), '#3f7a8a', 17);
+    if (can) {
+      // 買える道具がある（赤い丸）
+      this.pen.circle(182, H - 162, 9, { fill: RED, lw: 2 });
+      text(c, '!', 182, H - 161, 12, '#fff');
+    }
+    this.button(s.staff.length ? `バックヤード（${s.staff.length}人）` : 'バックヤード', W - 188, H - 164, 168, 50, () => this.go('yard'), '#6a5a8a', 15);
+    if (s.offer) {
+      const pulse = 1 + Math.sin(this.time * 5) * 0.03;
+      c.save();
+      c.translate(W / 2, H - 196);
+      c.scale(pulse, pulse);
+      this.pen.rect(-120, -16, 240, 32, { fill: '#f2b544', lw: 2 }, 10);
+      text(c, '履歴書が 届いている', 0, 1, 14, INK);
+      c.restore();
+      this.btns.push({ x: W / 2 - 120, y: H - 212, w: 240, h: 32, fn: () => this.go('offer') });
+    }
     this.button('朝へ（4:00）', W / 2 - 110, H - 96, 220, 58, () => this.startMorning(), '#d9534a', 21);
+  }
+
+  // ---- ホームセンター（M1：お給料で 道具を買う。自腹なので クビになっても持っていける）
+
+  private shopMsg: { text: string; t: number } | null = null;
+
+  private drawShop() {
+    const s = this.s;
+    const c = this.ctx;
+    const H = this.H;
+    this.sky('#f6eedb', '#e9dcbc');
+    // 看板
+    this.pen.rect(10, 8, W - 20, 62, { fill: '#e8743b', lw: 2.5 }, 10);
+    text(c, 'ホームセンター 雪ん子', 24, 30, 19, '#fff', 'left');
+    text(c, '自腹で買う道具は、クビになっても持っていける', 24, 54, 11, '#fff3e0', 'left');
+    text(c, '所持金', W - 26, 28, 11, '#fff3e0', 'right');
+    text(c, yen(s.money), W - 26, 50, 16, '#fff', 'right');
+    const top = 80;
+    const gap = 8;
+    const cw = (W - 24 - gap) / 2;
+    const rows = Math.ceil(SHOP.length / 2);
+    const rh = Math.min(98, (H - top - 76) / rows);
+    SHOP.forEach((id, i) => {
+      const t = TOOLS[id];
+      const x = 12 + (i % 2) * (cw + gap);
+      const y = top + Math.floor(i / 2) * rh;
+      const h = rh - 6;
+      const mine = s.gear[t.slot] === id;
+      const have = s.storage.filter((x) => x === id).length + (mine ? 1 : 0) + s.staff.filter((st) => st.tool === id).length;
+      this.pen.rect(x, y, cw, h, { fill: mine ? '#fff7d6' : '#fffdf6', lw: 2 }, 8);
+      drawToolIcon(this.pen, id, x + 24, y + h / 2 - 4, Math.min(40, h * 0.5));
+      text(c, t.name, x + 48, y + 14, t.name.length > 7 ? 11 : 12.5, INK, 'left');
+      const ef = toolEffect(s.gear[t.slot], id);
+      text(c, ef.line, x + 48, y + 32, 10, ef.up ? '#3f7a4a' : '#7a6a5a', 'left');
+      if (have) text(c, mine ? '雪夫が使用中' : `持っている ×${have}`, x + 48, y + 48, 10, '#a8471c', 'left');
+      const ok = s.money >= t.price;
+      const bw = 70;
+      const bx = x + cw - bw - 6;
+      const by = y + h - 30;
+      this.pen.rect(bx, by, bw, 24, { fill: ok ? '#3f9a5a' : '#c8c2b4', lw: 1.6 }, 7);
+      text(c, yen(t.price), bx + bw / 2, by + 12.5, t.price >= 1e6 ? 10 : 11, '#fff');
+      this.btns.push({
+        x: bx,
+        y: by,
+        w: bw,
+        h: 24,
+        fn: () => {
+          if (!buy(s, id)) {
+            this.shopMsg = { text: `お金が足りない（あと ${yen(t.price - s.money)}）`, t: 1.6 };
+            return;
+          }
+          this.sfx.coin();
+          const used = s.gear[t.slot] === id;
+          this.shopMsg = { text: used ? `${t.name}を買った！ 雪夫が使う` : `${t.name}を買った（倉庫へ。バックヤードで持たせる）`, t: 2.2 };
+          save(s);
+        },
+      });
+    });
+    if (this.shopMsg) {
+      this.shopMsg.t -= 1 / 60;
+      if (this.shopMsg.t <= 0) this.shopMsg = null;
+      else {
+        this.pen.rect(20, H - 120, W - 40, 34, { fill: INK, lw: 2 }, 10);
+        text(c, this.shopMsg.text, W / 2, H - 103, 13, '#fff');
+      }
+    }
+    this.button('店にもどる', W / 2 - 90, H - 66, 180, 50, () => this.go('night'), '#33507a', 18);
+  }
+
+  // ---- バックヤード（M2：倉庫の道具を、雪夫と社員に持たせる。ドラクエの装備のように）
+
+  private yardSel = 0; // 0：雪夫、それ以外：社員の id
+  private yardSell = false;
+
+  private drawYard() {
+    const s = this.s;
+    const c = this.ctx;
+    const H = this.H;
+    this.sky('#3a3550', '#5a5470');
+    text(c, 'バックヤード', 20, 28, 20, '#fff', 'left');
+    text(c, '人をえらんで、倉庫の道具をタップすると 持たせる', 20, 52, 11, '#ddd8f0', 'left');
+    if (!s.staff.some((x) => x.id === this.yardSel)) this.yardSel = 0;
+    // 人
+    let y = 68;
+    const rowH = 62;
+    const people: { id: number; name: string; sub: string; sub2: string; look: typeof YUKIO_LOOK }[] = [
+      {
+        id: 0,
+        name: '冬野 雪夫（店長）',
+        sub: `探す：${TOOLS[s.gear.search].name}`,
+        sub2: `掘る：${TOOLS[s.gear.dig].name}`,
+        look: YUKIO_LOOK,
+      },
+      ...s.staff.map((st) => {
+        const role = !st.tool ? '掘る係（手ぶら・遅い）' : TOOLS[st.tool].slot === 'search' ? '探す係' : '掘る係';
+        const T = STAFF_TYPES[st.type];
+        return {
+          id: st.id,
+          name: `${st.name}さん（${T.name}）`,
+          sub: `${st.tool ? TOOLS[st.tool].name : '道具なし'} → ${role}`,
+          sub2: `速さ ×${speedOf(st).toFixed(1)}　${T.note}　${st.worked}朝`,
+          look: STAFF_LOOK[st.type],
+        };
+      }),
+    ];
+    for (const p of people) {
+      const sel = p.id === this.yardSel;
+      this.pen.rect(12, y, W - 24, rowH - 6, { fill: sel ? '#fff7d6' : '#f4f1fa', lw: sel ? 3 : 2 }, 10);
+      drawYukio(this.pen, 40, y + rowH - 12, 0.78, { walk: 0, pose: 'stand', ph: 0, look: p.look });
+      text(c, p.name, 66, y + 15, 14, INK, 'left');
+      text(c, p.sub, 66, y + 33, 11, '#33507a', 'left');
+      text(c, p.sub2, 66, y + 47, 10, '#7a6a5a', 'left');
+      const id = p.id;
+      this.btns.push({ x: 12, y, w: W - 24, h: rowH - 6, fn: () => (this.yardSel = id) });
+      if (id !== 0 && s.staff.find((x) => x.id === id)?.tool) {
+        this.button('はずす', W - 84, y + 14, 60, 28, () => {
+          equipStaff(s, id, null);
+          save(s);
+        }, '#8a7a6a', 12);
+      }
+      y += rowH;
+    }
+    if (!s.staff.length) {
+      wrap(c, 'まだ社員はいない。本部の評価が高く、時間内の朝が続くと、本部が履歴書を送ってくれる。', W - 48, 12).forEach((l, i) =>
+        text(c, l, 24, y + 8 + i * 18, 12, '#ddd8f0', 'left'),
+      );
+      y += 44;
+    }
+    // 倉庫
+    y += 6;
+    text(c, '倉庫', 20, y + 8, 15, '#fff', 'left');
+    this.button(this.yardSell ? '売る：半額（オン）' : '売る', W - 150, y - 6, 130, 28, () => (this.yardSell = !this.yardSell), this.yardSell ? RED : '#6a6488', 12);
+    y += 28;
+    const ids = [...new Set(s.storage)].sort((a, b) => TOOLS[a].price - TOOLS[b].price) as ToolId[];
+    if (!ids.length) text(c, '空っぽ（ホームセンターで買える）', 24, y + 10, 12, '#ddd8f0', 'left');
+    const cw = (W - 24 - 16) / 3;
+    const ch = 58;
+    ids.forEach((id, i) => {
+      const x = 12 + (i % 3) * (cw + 8);
+      const yy = y + Math.floor(i / 3) * (ch + 8);
+      if (yy + ch > H - 76) return;
+      const n = s.storage.filter((t) => t === id).length;
+      this.pen.rect(x, yy, cw, ch, { fill: this.yardSell ? '#fbe3dc' : '#fffdf6', lw: 2 }, 8);
+      drawToolIcon(this.pen, id, x + 20, yy + ch / 2, 30);
+      const nm = TOOLS[id].name;
+      wrap(c, nm, cw - 44, 10).slice(0, 2).forEach((l, k) => text(c, l, x + 40, yy + 16 + k * 14, 10, INK, 'left'));
+      text(c, this.yardSell ? `+${yen(Math.floor(TOOLS[id].price / 2))}` : n > 1 ? `×${n}` : '', x + 40, yy + ch - 10, 10, this.yardSell ? RED : '#7a6a5a', 'left');
+      this.btns.push({
+        x,
+        y: yy,
+        w: cw,
+        h: ch,
+        fn: () => {
+          if (this.yardSell) {
+            if (sell(s, id)) this.sfx.coin();
+          } else if (this.yardSel === 0) equipYukio(s, id);
+          else equipStaff(s, this.yardSel, id);
+          save(s);
+        },
+      });
+    });
+    text(c, `歴代の社員 ${s.alumni.length}人`, 20, H - 90, 11, '#ddd8f0', 'left');
+    this.button('店にもどる', W / 2 - 90, H - 66, 180, 50, () => {
+      this.yardSell = false;
+      this.go('night');
+    }, '#33507a', 18);
+  }
+
+  // ---- 履歴書（M2：本部が3人の中から1人送ってくれる）
+
+  private drawOffer() {
+    const s = this.s;
+    const c = this.ctx;
+    const H = this.H;
+    const o = s.offer;
+    if (!o) {
+      this.go('night');
+      return;
+    }
+    c.fillStyle = '#d9d4c8';
+    c.fillRect(-20, -20, W + 40, H + 40);
+    const ft = (str: string, x: number, y: number, size: number, col = '#1a1a1a', align: CanvasTextAlign = 'left', weight = 500) => {
+      c.font = `${weight} ${size}px ${MINCHO}`;
+      c.textAlign = align;
+      c.textBaseline = 'middle';
+      c.fillStyle = col;
+      c.fillText(str, x, y);
+    };
+    ft('本部より', 20, 26, 13, '#5a5244');
+    ft('応援の社員を 1名 送ります。履歴書から選んでください。', 20, 48, 13, '#1a1a1a', 'left', 600);
+    const top = 66;
+    const ch = Math.min(168, (H - top - 90) / 3);
+    o.forEach((st, i) => {
+      const y = top + i * ch;
+      const h = ch - 10;
+      const T = STAFF_TYPES[st.type];
+      c.fillStyle = 'rgba(0,0,0,0.12)';
+      c.fillRect(17, y + 3, W - 28, h);
+      c.fillStyle = '#ffffff';
+      c.fillRect(14, y, W - 28, h);
+      c.strokeStyle = '#1a1a1a';
+      c.lineWidth = 1;
+      c.strokeRect(14.5, y + 0.5, W - 29, h - 1);
+      ft('履 歴 書', 26, y + 15, 11, '#444', 'left', 600);
+      // 写真の欄
+      c.strokeRect(24.5, y + 28.5, 62, Math.min(76, h - 40));
+      c.save();
+      c.beginPath();
+      c.rect(25, y + 29, 61, Math.min(76, h - 40) - 1);
+      c.clip();
+      drawYukio(this.pen, 56, y + 28 + Math.min(76, h - 40) + 22, 1.25, { walk: 0, pose: 'stand', ph: 0, look: STAFF_LOOK[st.type] });
+      c.restore();
+      const lx = 100;
+      ft(`氏名　${st.name}`, lx, y + 36, 15, '#1a1a1a', 'left', 700);
+      ft(`${T.name}`, lx, y + 58, 12, '#33507a', 'left', 600);
+      // 速さ
+      ft('速さ', lx, y + 78, 11, '#444');
+      c.fillStyle = '#e8e4da';
+      c.fillRect(lx + 30, y + 73, 110, 10);
+      c.fillStyle = '#3f7a4a';
+      c.fillRect(lx + 30, y + 73, (110 * T.speed) / 1.4, 10);
+      ft(T.grow ? `×${T.speed}（育つ）` : `×${T.speed}`, lx + 146, y + 78, 11, '#444');
+      ft(`特技：${T.note}`, lx, y + 98, 11, '#444');
+      if (h > 130) {
+        const pr = wrap(c, `「${STAFF_PR[st.type]}」`, W - 140, 11);
+        pr.slice(0, 2).forEach((l, k) => ft(l, lx, y + 118 + k * 15, 11, '#5a5244'));
+      }
+      this.button('この人に', W - 106, y + 8, 80, 30, () => {
+        hire(s, i);
+        this.sfx.hello();
+        save(s);
+        this.go('night');
+      }, '#3f9a5a', 13);
+    });
+    this.button('今回は見送る', W / 2 - 80, H - 72, 160, 48, () => {
+      hire(s, -1);
+      save(s);
+      this.go('night');
+    }, '#8a7a6a', 15);
+  }
+
+  // ---- 辞令（M2：冬の評価が よかったので、大きい店へ栄転）
+
+  private drawJirei() {
+    const s = this.s;
+    const c = this.ctx;
+    const H = this.H;
+    const pr = s.promo;
+    if (!pr) {
+      this.advanceQueue();
+      return;
+    }
+    c.fillStyle = '#d9d4c8';
+    c.fillRect(-20, -20, W + 40, H + 40);
+    const px = 22;
+    const pw = W - 44;
+    const py = 24;
+    const ph = Math.min(420, H - 200);
+    c.fillStyle = 'rgba(0,0,0,0.12)';
+    c.fillRect(px + 4, py + 5, pw, ph);
+    c.fillStyle = '#ffffff';
+    c.fillRect(px, py, pw, ph);
+    const ft = (str: string, x: number, y: number, size: number, col = '#1a1a1a', align: CanvasTextAlign = 'left', weight = 500) => {
+      c.font = `${weight} ${size}px ${MINCHO}`;
+      c.textAlign = align;
+      c.textBaseline = 'middle';
+      c.fillStyle = col;
+      c.fillText(str, x, y);
+    };
+    ft('辞　　令', W / 2, py + 54, 26, '#1a1a1a', 'center', 700);
+    ft('冬野　雪夫　殿', px + 30, py + 112, 17, '#1a1a1a', 'left', 600);
+    const R = BAL.ranks[pr.to];
+    ft(`${s.year + 1}年目　4月1日付をもって`, px + 30, py + 166, 14);
+    ft(`${CHAINS[s.chain].name}　${TOWNS[s.town]}店`, px + 30, py + 196, 15, '#1a1a1a', 'left', 600);
+    ft(`（${R.name}）店長を命ずる。`, px + 30, py + 224, 15, '#1a1a1a', 'left', 600);
+    ft('以上', px + pw - 30, py + 262, 13, '#1a1a1a', 'right');
+    ft(`株式会社${CHAINS[s.chain].name}`, px + pw - 70, py + ph - 70, 13, '#1a1a1a', 'right');
+    ft('代表取締役社長', px + pw - 70, py + ph - 46, 13, '#1a1a1a', 'right');
+    if (this.screenT > 0.8) {
+      if (!this.stamped) {
+        this.stamped = true;
+        this.sfx.stamp();
+        this.shake = 0.2;
+      }
+      const p = this.screenT - 0.8;
+      const sc = p < 0.1 ? 1.6 - p * 6 : 1;
+      c.save();
+      c.translate(px + pw - 40, py + ph - 58);
+      c.scale(sc, sc);
+      c.globalAlpha = 0.85;
+      c.strokeStyle = '#c8322b';
+      c.lineWidth = 2;
+      c.beginPath();
+      c.arc(0, 0, 20, 0, Math.PI * 2);
+      c.stroke();
+      ft('社長', 0, -7, 11, '#c8322b', 'center', 700);
+      ft('之印', 0, 8, 11, '#c8322b', 'center', 700);
+      c.restore();
+    }
+    if (this.screenT > 1.4) {
+      const y = py + ph + 22;
+      text(c, '栄転！', W / 2, y, 26, '#a8471c');
+      const old = BAL.ranks[pr.from];
+      text(c, `雪原が 広くなる（${old.w}×${old.h} → ${R.w}×${R.h}）。お給料も上がる`, W / 2, y + 30, 13, INK);
+      let ly = y + 50;
+      if (R.depth >= 1.2) {
+        text(c, 'この町は 雪が深い。歩く・刺す・掘るのが 少し遅くなる', W / 2, ly, 12, RED);
+        ly += 20;
+      }
+      if (s.staff.length) text(c, `社員の ${s.staff.map((x) => x.name + 'さん').join('・')}も いっしょに来た`, W / 2, ly, 12, '#3f7a4a');
+      this.button('つぎの冬へ', W / 2 - 100, H - 76, 200, 54, () => this.advanceQueue(), '#3f9a5a', 20);
+    }
   }
 
   private gyosekiBar(x: number, y: number, w: number, g: number, labelCol: string) {
@@ -730,7 +1110,7 @@ export class Game {
       const oy = y0 + oc.y * cs;
       if (cl.t === 'dir') {
         const a = (o.ang * Math.PI) / 180;
-        const h = (cl.half * Math.PI) / 180;
+        const h = ((o.half || cl.half) * Math.PI) / 180;
         const R = cs * 14;
         c.fillStyle = 'rgba(255,190,60,0.2)';
         c.beginPath();
@@ -771,6 +1151,15 @@ export class Game {
       else if (cell.dug > 0) drawDigging(this.pen, px, py, cs, cell.dug);
       if (cell.poke && cell.dug < 1) drawPoke(this.pen, cell.poke, px + cs / 2, py + cs / 2, s.chain, this.time);
       if (cell.feel !== null && cell.dug < 1) drawFeel(this.pen, cell.feel, px + cs / 2, py + cs / 2 + (cell.poke ? 10 : 0));
+      // 金属探知機：まわり2マスに店がある（ピピッ）／ない
+      if (cell.near !== null && cell.dug < 1) {
+        const bx = px + cs - 11;
+        const by = py + 11;
+        if (cell.near) {
+          this.pen.circle(bx, by, 7, { fill: '#e8743b', lw: 1.4 });
+          text(c, '!', bx, by + 1, 11, '#fff');
+        } else this.pen.circle(bx, by, 5, { fill: '#c8d2dc', lw: 1.2 });
+      }
     }
     // 掘りあてた物
     m.objs.forEach((o, i) => {
@@ -788,13 +1177,40 @@ export class Game {
       this.pen.poly([px + cs / 2 - 9, py - 16 + b, px + cs / 2 + 9, py - 16 + b, px + cs / 2, py - 4 + b], { fill: '#f2b544', lw: 2 });
       text(c, '入口', px + cs / 2, py + cs / 2, 13, '#a8471c', 'center', '#fff');
     }
+    // 社員（M2。自分で動く）
+    const ck = (cs / 48) * 0.88;
+    m.crew.forEach((cr, i) => {
+      const look = STAFF_LOOK[cr.type];
+      // 掘るときは 雪夫と重ならないように 左右によける
+      const side = cr.act === 'dig' ? (i % 2 ? -1 : 1) * cs * 0.42 : 0;
+      const qx = x0 + cr.x * cs + side;
+      const qy = y0 + cr.y * cs + cs * 0.32 + (cr.act === 'dig' ? cs * 0.1 : 0);
+      const t = this.time + cr.sid * 0.37;
+      if (cr.act === 'dig' && isMachine(cr.tool)) drawMachine(this.pen, cr.tool!, qx, qy, ck, t, look);
+      else
+        drawYukio(this.pen, qx, qy, ck, {
+          walk: cr.act === 'walk' ? t * 3 : 0,
+          pose: cr.act === 'probe' ? 'probe' : cr.act === 'dig' ? 'dig' : 'stand',
+          ph: cr.act === 'dig' ? t * 3 : (t * 2) % 1,
+          look,
+          tool: cr.tool === 'dump' ? 'dump' : 'scoop',
+          pole: poleColor(cr.tool),
+        });
+      text(c, cr.name, qx, qy - cs * 1.3, 10, '#fff', 'center', INK);
+    });
     // 雪夫
     const pose = m.probing ? 'probe' : m.holding && !m.walk && m.digCell >= 0 ? 'dig' : 'stand';
-    drawYukio(this.pen, x0 + m.px * cs, y0 + m.py * cs + cs * 0.32, cs / 48, {
-      walk: m.walk ? this.walkPh : 0,
-      pose,
-      ph: pose === 'dig' ? this.time * 3 : this.probePh,
-    });
+    const yx = x0 + m.px * cs;
+    const yy = y0 + m.py * cs + cs * 0.32;
+    if (pose === 'dig' && isMachine(m.digTool)) drawMachine(this.pen, m.digTool, yx, yy, cs / 48, this.time);
+    else
+      drawYukio(this.pen, yx, yy, cs / 48, {
+        walk: m.walk ? this.walkPh : 0,
+        pose,
+        ph: pose === 'dig' ? this.time * 3 : this.probePh,
+        tool: m.digTool === 'dump' ? 'dump' : 'scoop',
+        pole: poleColor(m.search),
+      });
     // 雪しぶき
     for (const p of this.particles) {
       c.globalAlpha = Math.max(0, p.life / p.max);
@@ -856,6 +1272,10 @@ export class Game {
     }
     let hint: string[];
     if (m.found && !m.opened) hint = ['店が見つかった！', '「入口」を長押しで掘って 開店'];
+    else if (m.crew.length && s.staff.every((st) => st.worked < 2))
+      hint = ['社員は 自分で動いてくれる', '探す係（ゾンデ棒）：あちこち刺す', '掘る係：雪夫が掘りはじめたマスを 掘りつづける'];
+    else if (m.cells.some((x) => x.near !== null) && s.mornings < 40 && m.probes < 3)
+      hint = ['金属探知機：刺したマスの まわり2マスに', '店があれば ！、なければ ○'];
     else if (s.mornings < 3 && (!this.usedProbe || !this.usedDig))
       hint = ['タップ：ゾンデ棒で刺す（下に何があるか）', '長押し：掘る（押しつづけるほど速い）', '店は ひらたい屋根で 2×2 マス'];
     else if (s.mornings < 6 && m.cells.some((x) => x.poke)) {
@@ -901,15 +1321,18 @@ export class Game {
     this.sky('#cbb994', '#a8946c');
     const doc = writePaper(r, s.part);
     // 本日の売上
-    this.pen.rect(16, 14, W - 32, 82, { fill: CREAM, lw: 2.2 }, 10);
+    this.pen.rect(16, 14, W - 32, 104, { fill: CREAM, lw: 2.2 }, 10);
     const from = r.closed ? '' : r.late > 0 ? clockText(r.openAt) : '6:00';
     text(c, r.closed ? '本日の売上（臨時休業）' : `本日の売上（${from}〜翌1:00 営業）`, 30, 32, 12, '#7a6a5a', 'left');
     text(c, yen(r.sales), W / 2, 58, 30, r.lost > 0 ? INK : '#3f9a5a');
     text(c, r.lost > 0 ? `いつもの日 ${yen(r.full)} → 遅れで −${yen(r.lost)}` : 'いつもどおりの売上', W / 2, 84, 12, r.lost > 0 ? RED : '#3f9a5a');
+    // 雪夫のお給料（M1）。早く見つけた分だけ 手当がつく
+    const payTxt = r.payBonus > 0 ? `お給料 ${yen(r.payBase)} ＋ 早開け手当 ${yen(r.payBonus)}（${r.early}分）` : `お給料 ${yen(r.payBase)}`;
+    text(c, payTxt, W / 2, 106, 12, '#33507a');
     // 紙
     const px = 18;
     const pw = W - 36;
-    const py = 110;
+    const py = 130;
     const bodyLines = doc.body.flatMap((l) => wrap(c, l, pw - 40, 15));
     const none = doc.kind === 'none';
     const ph = Math.min(H - py - 160, (none ? 150 : 176) + bodyLines.length * 23);
@@ -1251,7 +1674,7 @@ export class Game {
       c.restore();
     }
     const last = s.phase === 'retired';
-    this.button(last ? 'つぎへ' : 'つぎの冬へ', W / 2 - 100, H - 84, 200, 56, () => this.advanceQueue(), '#3f9a5a', 21);
+    this.button(last || s.promo ? 'つぎへ' : 'つぎの冬へ', W / 2 - 100, H - 84, 200, 56, () => this.advanceQueue(), '#3f9a5a', 21);
     if (!last) text(c, `定年まで あと ${BAL.career.endAge - ageOf(s)}年`, W / 2, H - 100, 12, '#5a5244');
   }
 
@@ -1268,14 +1691,16 @@ export class Game {
     wrap(c, line, W - 60, 17).forEach((l, i) => text(c, l, W / 2, 160 + i * 28, 17, INK));
     const stats: [string, string][] = [
       ['働いた店', `${s.stores}店`],
+      ['栄転', `${s.promos}回（最後は ${BAL.ranks[s.rank].name}）`],
       ['クビ', `${s.kubi}回`],
+      ['いっしょに働いた社員', `${s.alumni.length + s.staff.length}人`],
       ['始末書なしの日', `${s.papers.none}日`],
       ['遅れた時間', lateText(s.lateTotal)],
       ['20年の売上', yen(s.salesTotal)],
       ['掘りあてた物', `${s.seen.length}種類`],
     ];
     stats.forEach(([k, v], i) => {
-      const y = 280 + i * 34;
+      const y = 262 + i * 31;
       text(c, k, 60, y, 15, '#5a4a3a', 'left');
       text(c, v, W - 60, y, 16, INK, 'right');
     });
@@ -1290,6 +1715,17 @@ export class Game {
 }
 
 const rnd = (a: number, b: number) => a + Math.random() * (b - a);
+
+/** ホームセンターの札：いまの道具 → この道具 で何が変わるか */
+function toolEffect(cur: ToolId, id: ToolId): { line: string; up: boolean } {
+  const a = TOOLS[cur];
+  const b = TOOLS[id];
+  if (b.slot === 'dig') return { line: `掘る ×${a.dig} → ×${b.dig}`, up: b.dig > a.dig };
+  if (id === 'techo') return { line: '証言の扇形が 細くなる', up: cur !== 'techo' };
+  if (id === 'detector') return { line: '近くに店があるか 分かる', up: cur !== 'detector' };
+  const sp = (t: typeof a) => (1 / t.probe).toFixed(1);
+  return { line: `刺す ×${sp(a)} → ×${sp(b)}`, up: b.probe < a.probe };
+}
 const snowAmt = (s: Snow) => (s === 'light' ? 0 : s === 'normal' ? 1 : 2.5);
 
 function mix(a: string, b: string, k: number): string {

@@ -2,20 +2,61 @@
 // ゲーム本体（logic.ts）と自動プレイBot（tools/bot.ts）の両方がここを使う。
 // M0：1朝の芯だけの版。雪原のマスを「刺す（タップ）」「掘る（長押し）」で、埋もれた店を探して開店する。
 // M0.1：雪原は小さく始めて広げる。営業は 6:00〜翌1:00。1日の終わりに売上と始末書（奥さん 2026-12-11）
-// 道具・社員・栄転はまだない（企画 docs/concept.md）
+// M1：お給料（基本給＋早開け手当）で、ホームセンターの道具を買う（自腹）
+// M2：業績がよいと社員が来て、悪いと減る。冬の評価が S・A なら大きい店へ栄転（雪原が広くなる）
 
 export type Snow = 'light' | 'normal' | 'heavy';
 
 export const BAL = {
   // 雪原の広さ（マス）。店は 2×2。これまでに遊んだ朝の数 upto まで、この広さ（M0.1：はじめは小さく）
-  //   M2 の栄転（大きい店ほど雪原が広い）で、この順番を置きかえる予定
   //   M0.2：4×5 は簡単すぎた（奥さん 2026-12-13）。縦横1つずつ増やした
+  //   M2：最初の冬（慣れるまで）だけ この広さ。そのあとは店の格（ranks）で決まる
   fields: [
     { upto: 4, w: 5, h: 6 },
     { upto: 12, w: 6, h: 7 },
-    { upto: 24, w: 6, h: 8 },
-    { upto: Infinity, w: 7, h: 10 },
   ],
+  // 店の格（M2：栄転）。大きい店ほど雪原が広く、埋まっている物も多い。売上とお給料も増える
+  //   冬の評価が S・A なら1つ上へ（栄転）、クビになると1つ下へ（小さい店に再就職）
+  //   画面に入るのは 9×14 まで。それより上の店は、雪が深い（depth 倍。歩く・刺す・掘るのが遅い）町にある
+  //   A 評価での栄転は promoteA の格まで。それより上は S 評価のときだけ
+  ranks: [
+    { name: '小さな店', w: 6, h: 8, depth: 1 },
+    { name: 'ふつうの店', w: 7, h: 10, depth: 1 },
+    { name: '国道沿いの店', w: 8, h: 11, depth: 1 },
+    { name: '駅前の大型店', w: 9, h: 12, depth: 1.05 },
+    { name: '旗艦店', w: 9, h: 14, depth: 1.1 },
+    { name: '空港の店', w: 9, h: 14, depth: 1.25 },
+    { name: '豪雪地帯の本店', w: 9, h: 14, depth: 1.4 },
+  ],
+  promoteA: 2,
+  // 1格ごとに いつもの日の売上が この割合ずつ増える
+  rankSales: 0.3,
+
+  // お給料（M1。円）：1朝ごとに 基本給（base ＋ perRank × 店の格）＋ 早開け手当（6:00 より早く見つけた1分ごとに perEarlyMin）
+  //   報酬は時間ではなく腕前で出す（docs/lessons.md）。遅れても基本給は出る（失うものはない）
+  pay: { base: 6000, perRank: 2000, perEarlyMin: 150 },
+
+  // 社員（M2）
+  //   max：最大の人数。来る：業績が arrive 以上で、時間内の朝が streak 回続き、前に人が来て（減って）から gap 朝たったら
+  //     （最初は firstAt 朝目から）。履歴書 3枚から1人選ぶ
+  //   減る：業績が cut より下になると、いちばん最近来た人から（cutGap 朝あける）。だれを減らすかは選ばせない
+  //   辞める：1人1朝ごとに quit × 種類の倍率（来て noQuitFirst 朝のあいだは辞めない）
+  //   クビのとき：followAfter 朝いっしょに働いた人は follow の割合で ついてくる。ほかは前の店に残る
+  //   empty：道具を持っていない人の掘る速さ（スコップの何倍）
+  staff: {
+    max: 3,
+    arrive: 95,
+    streak: 3,
+    gap: 6,
+    firstAt: 8,
+    cut: 50,
+    cutGap: 4,
+    quit: 0.02,
+    noQuitFirst: 3,
+    followAfter: 24,
+    follow: 0.5,
+    empty: 0.5,
+  },
   // 埋まっている物の数（店と軽トラのほか）＝ マスの数 × density（少なくとも min）
   objects: { density: 0.13, min: 3 },
 
@@ -70,10 +111,89 @@ export const BAL = {
 /** 実時間1秒で進む時計の分 */
 export const MIN_PER_SEC = (BAL.clock.open - BAL.clock.start) / BAL.morningSecs;
 
-/** これまでに遊んだ朝の数 n での、雪原の広さ */
-export function fieldOf(n: number): { w: number; h: number } {
-  const f = BAL.fields.find((x) => n < x.upto)!;
-  return { w: f.w, h: f.h };
+/** これまでに遊んだ朝の数 n と店の格 rank での、雪原の広さ（最初の冬は小さく始める） */
+export function fieldOf(n: number, rank = 0): { w: number; h: number } {
+  const f = BAL.fields.find((x) => n < x.upto);
+  const r = BAL.ranks[Math.max(0, Math.min(BAL.ranks.length - 1, rank))];
+  if (f && f.w * f.h < r.w * r.h) return { w: f.w, h: f.h };
+  return { w: r.w, h: r.h };
+}
+
+// ---------------------------------------------------------------- 道具（M1）
+
+/**
+ * 道具。雪夫は「探す道具」と「掘る道具」を1つずつ、社員は1人1つ持つ（持っている道具で 探す係・掘る係が決まる）
+ *   probe：刺すのにかかる秒の倍率（小さいほど速い）、dig：掘る速さの倍率
+ *   detect：刺したマスの まわり2マスに店があるかが分かる（金属探知機）
+ *   fan：雪夫が掘りあてた人の証言の扇形の太さの倍率（聞き込み手帳）
+ *   heavy：重機（元除雪車の運転手が持つと速い）
+ * 自腹で買うので自分の物。クビになっても持っていける。辞めた人の道具は倉庫に残る
+ */
+export type ToolId = 'take' | 'alumi' | 'carbon' | 'techo' | 'detector' | 'scoop' | 'dump' | 'kogata' | 'josetsu' | 'shovel' | 'rotary';
+export interface Tool {
+  name: string;
+  slot: 'search' | 'dig';
+  price: number;
+  probe: number;
+  dig: number;
+  detect: boolean;
+  fan: number;
+  heavy: boolean;
+}
+const tool = (name: string, slot: 'search' | 'dig', price: number, o: Partial<Tool> = {}): Tool => ({
+  name,
+  slot,
+  price,
+  probe: 1,
+  dig: 1,
+  detect: false,
+  fan: 1,
+  heavy: false,
+  ...o,
+});
+// 掘る道具の倍率は ゆるやかに（重機で掘る時間がなくなると、探す7：掘る3 の芯がくずれる。M2 の Bot で ロータリー 6.5 倍だと掘る時間が1割を切った）
+export const TOOLS: Record<ToolId, Tool> = {
+  take: tool('竹のゾンデ棒', 'search', 3000),
+  alumi: tool('アルミのゾンデ棒', 'search', 30000, { probe: 0.7 }),
+  techo: tool('聞き込み手帳', 'search', 80000, { fan: 0.55 }),
+  carbon: tool('カーボンのゾンデ棒', 'search', 120000, { probe: 0.45 }),
+  detector: tool('金属探知機', 'search', 250000, { probe: 0.8, detect: true }),
+  scoop: tool('スコップ', 'dig', 2000),
+  dump: tool('ママさんダンプ', 'dig', 40000, { dig: 1.4 }),
+  kogata: tool('小型除雪機', 'dig', 150000, { dig: 1.8 }),
+  josetsu: tool('除雪機', 'dig', 400000, { dig: 2.3, heavy: true }),
+  shovel: tool('ショベルカー', 'dig', 900000, { dig: 2.8, heavy: true }),
+  rotary: tool('ロータリー除雪車', 'dig', 2000000, { dig: 3.4, heavy: true }),
+};
+/** ホームセンターの並び（安い順） */
+export const SHOP: ToolId[] = ['scoop', 'take', 'dump', 'alumi', 'techo', 'carbon', 'kogata', 'detector', 'josetsu', 'shovel', 'rotary'];
+
+// ---------------------------------------------------------------- 社員（M2）
+
+export type StaffType = 'shinsotsu' | 'veteran' | 'student' | 'plow' | 'jiichan' | 'nazo';
+/**
+ * 社員の種類。speed：速さ（歩く・刺す・掘る）、grow：1朝ごとに育つ分（maxSpeed まで）、quit：辞めやすさの倍率
+ *   smart：探す係のとき、手がかり（扇形・旗）の中を刺す（でなければ あちこち）、weight：履歴書に来やすさ
+ */
+export const STAFF_TYPES: Record<
+  StaffType,
+  { name: string; speed: number; grow: number; maxSpeed: number; quit: number; smart: boolean; weight: number; note: string }
+> = {
+  shinsotsu: { name: '新卒', speed: 0.6, grow: 0.02, maxSpeed: 1.3, quit: 2, smart: false, weight: 3, note: '朝ごとに育つ' },
+  veteran: { name: 'ベテラン', speed: 1.0, grow: 0, maxSpeed: 1.0, quit: 0.4, smart: true, weight: 2, note: '辞めにくい' },
+  student: { name: '大学生バイト', speed: 1.2, grow: 0, maxSpeed: 1.2, quit: 1, smart: true, weight: 2, note: '2月は試験で来ない' },
+  plow: { name: '元除雪車の運転手', speed: 0.9, grow: 0, maxSpeed: 0.9, quit: 0.8, smart: false, weight: 1.5, note: '重機を持つと速い' },
+  jiichan: { name: '地元のおじいちゃん', speed: 0.7, grow: 0, maxSpeed: 0.7, quit: 0.6, smart: true, weight: 1.5, note: '証言の扇形が細くなる' },
+  nazo: { name: '謎の新人', speed: 1.4, grow: 0, maxSpeed: 1.4, quit: 1.5, smart: true, weight: 0.7, note: '何でもできる' },
+};
+/** 元除雪車の運転手が重機を持ったときの速さの倍率、地元のおじいちゃんがいるときの扇形の倍率 */
+export const PLOW_HEAVY = 1.7;
+export const JIICHAN_FAN = 0.7;
+
+/** 1朝のお給料：基本給 ＋ 早開け手当（6:00 より early 分 早く見つけた） */
+export function payOf(rank: number, early: number): { base: number; bonus: number } {
+  const p = BAL.pay;
+  return { base: p.base + p.perRank * rank, bonus: Math.max(0, Math.floor(early)) * p.perEarlyMin };
 }
 
 /** 雪原の広さから、埋まっている物の数（店と軽トラのほか） */

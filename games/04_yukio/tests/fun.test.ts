@@ -1,26 +1,50 @@
-// 面白さの回帰テスト（M0.1）：時間内に開けられるかが腕前と雪で分かれるか、探す：掘る が 7：3 か、手がかりが効くかを、自動プレイBotで確かめる
-// 目標と根拠は docs/concept.md「M0 のタイミング目標」
-import { describe, expect, it } from 'vitest';
-import { BAL, MIN_PER_SEC, fieldOf, paperOf, salesShare, stampsOf } from '../src/balance';
+// 面白さの回帰テスト：自動プレイBotで確かめる。目標と根拠は docs/concept.md「タイミング目標」
+//   芯（M0）：時間内に開けられるかが腕前と雪で分かれるか、探す：掘る が 7：3 か、手がかりが効くか
+//     → 道具・社員・栄転なし（core）で測る。栄転があると上手な人ほど大きい店へ行き、間に合う割合の差が縮むため
+//   20年（M1・M2）：道具と社員で強くなっても、栄転で「時間内にできるか」が どの時期にも残るか
+import { describe, expect, it, vi } from 'vitest';
+import { BAL, MIN_PER_SEC, TOOLS, fieldOf, payOf, paperOf, salesShare, stampsOf } from '../src/balance';
 import { KINDS } from '../src/data/world';
-import { type MorningResult, centerOf, drain, newState, nextWeek, startMorning, step } from '../src/logic';
+import {
+  type MorningResult,
+  type State,
+  buy,
+  centerOf,
+  drain,
+  equipStaff,
+  hire,
+  newState,
+  newStaff,
+  nextWeek,
+  startMorning,
+  step,
+} from '../src/logic';
 import { type SkillId, median, runBot } from '../tools/bot';
 
+// 20年ぶんを何度も遊ぶので、1つのテストに時間がかかる（最初に呼んだテストが Bot を回す）
+vi.setConfig({ testTimeout: 180_000 });
+
 const SEEDS = 5; // 3回では 聞き込みの差（7ポイントほど）が ゆらぎで3を切ることがあった（M0.2）
-const cache = new Map<SkillId, { results: MorningResult[]; kubi: number[] }>();
-function play(sk: SkillId) {
-  if (!cache.has(sk)) {
-    const results: MorningResult[] = [];
-    const kubi: number[] = [];
+type Play = { results: MorningResult[]; kubi: number[]; finals: State[] };
+const cache = new Map<string, Play>();
+function run(sk: SkillId, core: boolean): Play {
+  const key = sk + (core ? ':core' : ':career');
+  if (!cache.has(key)) {
+    const p: Play = { results: [], kubi: [], finals: [] };
     for (let i = 1; i <= SEEDS; i++) {
-      const rep = runBot({ skill: sk, seed: i });
-      results.push(...rep.results);
-      kubi.push(rep.final.kubi);
+      const rep = runBot({ skill: sk, seed: i, core });
+      p.results.push(...rep.results);
+      p.kubi.push(rep.final.kubi);
+      p.finals.push(rep.final);
     }
-    cache.set(sk, { results, kubi });
+    cache.set(key, p);
   }
-  return cache.get(sk)!;
+  return cache.get(key)!;
 }
+/** 芯だけ（道具・社員・栄転なし） */
+const play = (sk: SkillId) => run(sk, true);
+/** 20年（道具・社員・栄転あり） */
+const career = (sk: SkillId) => run(sk, false);
 const onTime = (rs: MorningResult[]) => rs.filter((r) => r.late === 0).length / rs.length;
 const onTimeSnow = (rs: MorningResult[], snow: string) => onTime(rs.filter((r) => r.snow === snow));
 
@@ -69,14 +93,15 @@ describe('雪原と手がかり', () => {
 });
 
 describe('はじめは簡単（M0.1：奥さん「初回から枠が多すぎて難しい」）', () => {
-  it('雪原は小さく始めて、だんだん広がる（5×6 → 6×7 → 6×8 → 7×10）', () => {
+  it('雪原は小さく始めて（5×6 → 6×7）、そのあとは店の格で決まる（小さな店 6×8、ふつうの店 7×10…）', () => {
     expect(fieldOf(0)).toEqual({ w: 5, h: 6 });
     expect(fieldOf(5)).toEqual({ w: 6, h: 7 });
-    expect(fieldOf(15)).toEqual({ w: 6, h: 8 });
-    expect(fieldOf(30)).toEqual({ w: 7, h: 10 });
+    expect(fieldOf(15, 0)).toEqual({ w: 6, h: 8 });
+    expect(fieldOf(30, 1)).toEqual({ w: 7, h: 10 });
+    expect(fieldOf(5, 3)).toEqual({ w: 6, h: 7 }); // 最初の冬は、格が上でも小さく
   });
   it('最初の冬は、雑な人でも 9割以上 間に合う。ふつうの人は 95%以上', () => {
-    const first = (k: SkillId) => play(k).results.filter((_, i) => i % 240 < BAL.career.weeks);
+    const first = (k: SkillId) => career(k).results.filter((_, i) => i % 240 < BAL.career.weeks);
     expect(onTime(first('normal'))).toBeGreaterThanOrEqual(0.95);
     expect(onTime(first('rough'))).toBeGreaterThanOrEqual(0.9);
   });
@@ -159,8 +184,8 @@ describe('営業時間と売上（M0.1：6:00〜翌1:00）', () => {
 
 describe('業績・クビ・定年', () => {
   it('ふつうの人は20年でクビ 2回まで。雑な人は 3回以上クビになって、いろんな店を渡り歩く', () => {
-    expect(median(play('normal').kubi, (k) => k)).toBeLessThanOrEqual(2);
-    expect(median(play('rough').kubi, (k) => k)).toBeGreaterThanOrEqual(3);
+    expect(median(career('normal').kubi, (k) => k)).toBeLessThanOrEqual(2);
+    expect(median(career('rough').kubi, (k) => k)).toBeGreaterThanOrEqual(3);
   });
 
   it('40歳から60歳まで、1冬12朝で 240朝 遊んで定年になる', () => {
@@ -177,5 +202,129 @@ describe('業績・クビ・定年', () => {
     expect(ps).toEqual(['s1', 's2', 's3', 's4', 's5']);
     expect(ps.map(stampsOf)).toEqual([1, 2, 3, 4, 5]);
     expect(paperOf(1140, true)).toBe('kyugyo');
+  });
+});
+
+// ---------------------------------------------------------------- M1・M2
+
+const seg = (rs: MorningResult[], y0: number, y1: number) => rs.filter((r) => r.year >= y0 && r.year < y1);
+const avg = (rs: MorningResult[], f: (r: MorningResult) => number) => rs.reduce((a, r) => a + f(r), 0) / rs.length;
+
+describe('20年たっても「時間内にできるか」が残る（M2：栄転で雪原が広がる）', () => {
+  it('ふつうの人は、どの5年でも 75〜97% 時間内（ずっと楽勝にも、ずっと無理にもならない）', () => {
+    for (let y = 0; y < 20; y += 5) {
+      const v = onTime(seg(career('normal').results, y, y + 5));
+      expect(v).toBeGreaterThanOrEqual(0.75);
+      expect(v).toBeLessThanOrEqual(0.97);
+    }
+  });
+  it('上手な人ほど大きい店にいる（後半10年の店の格：とても上手 > ふつう > 雑）', () => {
+    const r = (['expert', 'normal', 'rough'] as SkillId[]).map((k) => avg(seg(career(k).results, 10, 20), (x) => x.rank));
+    expect(r[0]).toBeGreaterThan(r[1]);
+    expect(r[1]).toBeGreaterThan(r[2]);
+  });
+  it('ふつうの人は20年で3回以上 栄転する', () => {
+    expect(median(career('normal').finals, (s) => s.promos)).toBeGreaterThanOrEqual(3);
+  });
+});
+
+describe('道具とお給料（M1）', () => {
+  it('道具を買う人は、買わない人より 5ポイント以上 間に合う', () => {
+    expect(onTime(career('normal').results) - onTime(career('noshop').results)).toBeGreaterThanOrEqual(0.05);
+  });
+  it('最初の冬のうちに1つ目の道具が買え、ロータリー除雪車は 10〜18年目に届く（20年かけて揃う）', () => {
+    for (let i = 1; i <= 3; i++) {
+      expect(runBot({ skill: 'normal', seed: i, mornings: 12 }).final.gear.dig).not.toBe('scoop');
+      expect(runBot({ skill: 'normal', seed: i, mornings: 9 * 12 }).final.gear.dig).not.toBe('rotary');
+      expect(runBot({ skill: 'normal', seed: i, mornings: 18 * 12 }).final.gear.dig).toBe('rotary');
+    }
+  });
+  it('お給料：遅れても基本給は出る（失うものはない）。早く見つけた分だけ手当が増え、大きい店ほど基本給が高い', () => {
+    expect(payOf(0, 0).base).toBeGreaterThan(0);
+    expect(payOf(0, 30).bonus).toBeGreaterThan(payOf(0, 10).bonus);
+    expect(payOf(3, 0).base).toBeGreaterThan(payOf(0, 0).base);
+    for (const r of career('normal').results.slice(0, 200)) {
+      expect(r.payBase).toBeGreaterThan(0);
+      if (r.late > 0) expect(r.payBonus).toBe(0);
+    }
+  });
+  it('買った道具は、雪夫の道具より強ければ持ちかえる（前の道具は倉庫へ）', () => {
+    const s = newState(3);
+    s.money = 1e6;
+    expect(buy(s, 'dump')).toBe(true);
+    expect(s.gear.dig).toBe('dump');
+    expect(s.storage).toContain('scoop');
+    expect(s.money).toBe(1e6 - TOOLS.dump.price);
+    s.money = 0;
+    expect(buy(s, 'kogata')).toBe(false);
+  });
+});
+
+describe('社員（M2）', () => {
+  it('ふつうの人のところには、5年目からあとは だいたい1〜3人いて、20年で何人も入れかわる', () => {
+    const c = avg(seg(career('normal').results, 5, 20), (r) => r.crew);
+    expect(c).toBeGreaterThanOrEqual(1);
+    expect(c).toBeLessThanOrEqual(3);
+    expect(median(career('normal').finals, (s) => s.alumni.length)).toBeGreaterThanOrEqual(4);
+  });
+  it('辞めても道具は倉庫に残る。だれを減らすかは選ばせない（いちばん最近来た人から）', () => {
+    const s = newState(5);
+    s.offer = [newStaff(s), newStaff(s)];
+    hire(s, 0);
+    s.offer = [newStaff(s)];
+    hire(s, 0);
+    s.storage.push('dump');
+    equipStaff(s, s.staff[1].id, 'dump');
+    const last = s.staff[1].name;
+    s.gyoseki = BAL.staff.cut - 10;
+    s.mornings = 100;
+    s.phase = 'result';
+    s.last = { fired: false } as MorningResult;
+    s.staff.forEach((x) => (x.since = 99)); // 来たばかり（辞めない）
+    nextWeek(s);
+    expect(s.staff.map((x) => x.name)).not.toContain(last);
+    expect(s.staff.length).toBe(1);
+    expect(s.storage).toContain('dump');
+    expect(s.alumni.map((a) => a.name)).toContain(last);
+  });
+  it('大学生バイトは 2月（試験）には来ない', () => {
+    const s = newState(9);
+    s.offer = [{ ...newStaff(s), type: 'student' }];
+    hire(s, 0);
+    s.week = 9;
+    startMorning(s);
+    expect(s.m!.crew.length).toBe(0);
+    s.phase = 'night';
+    s.week = 2;
+    startMorning(s);
+    expect(s.m!.crew.length).toBe(1);
+  });
+  it('社員がいると、同じ腕前でも早く開けられる（探す係は刺してくれ、掘る係は いっしょに掘る）', () => {
+    const open = (withStaff: boolean) => {
+      let sum = 0;
+      for (let i = 0; i < 40; i++) {
+        const s = newState(100 + i);
+        s.mornings = 30;
+        s.rank = 1;
+        s.nextSnow = 'normal';
+        if (withStaff) {
+          for (let k = 0; k < 3; k++) {
+            s.offer = [{ ...newStaff(s), type: 'veteran' }];
+            hire(s, 0);
+          }
+          s.storage.push('alumi', 'dump', 'dump');
+          equipStaff(s, s.staff[0].id, 'alumi');
+          equipStaff(s, s.staff[1].id, 'dump');
+          equipStaff(s, s.staff[2].id, 'dump');
+        }
+        // 雪夫は何もしない（入口を掘るだけの Bot は使わず、社員の分だけを測る）：探す係が刺したマスの数
+        startMorning(s);
+        for (let t = 0; t < 30 * 30; t++) step(s, 1 / 30);
+        sum += s.m!.crewProbes;
+      }
+      return sum / 40;
+    };
+    expect(open(false)).toBe(0);
+    expect(open(true)).toBeGreaterThan(5);
   });
 });

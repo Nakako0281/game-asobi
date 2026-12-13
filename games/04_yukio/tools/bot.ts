@@ -1,6 +1,7 @@
 // 自動プレイBot：前の晩 → 朝（探して掘って開店）→ 書類 を、定年（または決めた朝数）までくり返す
 // 腕前（考える速さ、手がかりの使い方）を変えて、いろんなプレイヤーを再現する
 // Bot が見てよいのは、画面に出ている物だけ（刺した手触り、掘りあてた物と手がかり、雪の上の物）
+import { STAFF_TYPES, TOOLS, type ToolId } from '../src/balance';
 import { KINDS } from '../src/data/world';
 import {
   type Morning,
@@ -9,9 +10,14 @@ import {
   canAct,
   centerOf,
   cellXY,
+  buy,
   dig,
   diggable,
   drain,
+  equipStaff,
+  hire,
+  speedOf,
+  toolRank,
   newState,
   nextWeek,
   probe,
@@ -27,6 +33,7 @@ import {
  *   info：店の候補がこの数より多いとき、外れの家を掘って聞き込む（0 なら聞き込まない）
  *   top：候補のうち、いちばんよさそうな上位 top 個から選ぶ（多いほど雑）
  *   probes：刺すか（false なら刺さずに掘るだけ）
+ *   shop：夜の買い物（M1）。'smart'：雪夫の道具を順に買い、余裕があれば社員にも / 'none'：何も買わない / 'digonly'：掘る道具だけ
  */
 export interface Skill {
   think: number;
@@ -37,6 +44,7 @@ export interface Skill {
   info: number;
   top: number;
   probes: boolean;
+  shop?: 'smart' | 'none' | 'digonly';
 }
 
 export const SKILLS = {
@@ -50,8 +58,58 @@ export const SKILLS = {
 Object.assign(SKILLS, {
   noinfo: { ...SKILLS.normal, info: 0 }, // 聞き込まない人（刺すだけ）
   digger: { ...SKILLS.normal, probes: false }, // 刺さずに掘る人
+  noshop: { ...SKILLS.normal, shop: 'none' }, // 道具を買わない人（M1）
+  digonly: { ...SKILLS.normal, shop: 'digonly' }, // 掘る道具だけ買う人（M1）
 });
-export type SkillId = keyof typeof SKILLS | 'noinfo' | 'digger';
+export type SkillId = keyof typeof SKILLS | 'noinfo' | 'digger' | 'noshop' | 'digonly';
+
+/** 雪夫が順に買っていく道具 */
+const PLAN: Record<'smart' | 'digonly', ToolId[]> = {
+  smart: ['dump', 'alumi', 'kogata', 'carbon', 'josetsu', 'shovel', 'rotary'],
+  digonly: ['dump', 'kogata', 'josetsu', 'shovel', 'rotary'],
+};
+
+/** 前の晩（M1・M2）：履歴書から いちばん速い人を選び、道具を買い、倉庫の道具を社員に持たせる */
+export function botNight(s: State, sk: Skill) {
+  if (s.offer) {
+    let best = 0;
+    s.offer.forEach((o, i) => {
+      if (STAFF_TYPES[o.type].speed > STAFF_TYPES[s.offer![best].type].speed) best = i;
+    });
+    hire(s, best);
+  }
+  const mode = sk.shop ?? 'smart';
+  if (mode !== 'none') {
+    const plan = PLAN[mode];
+    // 雪夫の道具：計画の順に、まだ持っていない物を（買えるなら）
+    const next = plan.find((id) => toolRank(id) > toolRank(s.gear[TOOLS[id].slot]));
+    if (next && s.money >= TOOLS[next].price) buy(s, next);
+    // 社員の道具：手ぶらの人がいて、次の道具がまだ遠いなら ママさんダンプを買う
+    const far = !next || s.money < TOOLS[next].price * 0.5;
+    for (const st of s.staff) {
+      if (!st.tool && !s.storage.length && far && s.money >= TOOLS.dump.price) {
+        s.money -= TOOLS.dump.price;
+        s.storage.push('dump');
+      }
+      if (!st.tool && s.storage.length) break;
+    }
+  }
+  // 倉庫の道具を持たせる：1人目は探す道具（あれば）、ほかは いちばん強い掘る道具から
+  const order = s.staff.slice().sort((a, b) => speedOf(b) - speedOf(a));
+  order.forEach((st, i) => {
+    const digs = s.storage.filter((t) => TOOLS[t].slot === 'dig').sort((a, b) => TOOLS[b].dig - TOOLS[a].dig);
+    const searches = s.storage.filter((t) => TOOLS[t].slot === 'search').sort((a, b) => TOOLS[a].probe - TOOLS[b].probe);
+    const want = i === 0 && s.staff.length >= 2 && searches.length ? searches[0] : digs[0] ?? null;
+    if (!want) return;
+    const cur = st.tool;
+    const better =
+      !cur ||
+      (TOOLS[want].slot !== TOOLS[cur].slot && i === 0) ||
+      (TOOLS[want].slot === 'dig' && TOOLS[cur].slot === 'dig' && TOOLS[want].dig > TOOLS[cur].dig) ||
+      (TOOLS[want].slot === 'search' && TOOLS[cur].slot === 'search' && TOOLS[want].probe < TOOLS[cur].probe);
+    if (better) equipStaff(s, st.id, want);
+  });
+}
 
 /** 店の左上の候補（2×2 がはみ出さない所） */
 function allSpots(m: Morning): { x: number; y: number }[] {
@@ -83,6 +141,13 @@ export function candidates(m: Morning, sk: Skill): { x: number; y: number }[] {
         if (foundOther) return false;
         if (cell.dug >= 1 && cell.obj < 0) return false;
       }
+      // 金属探知機：まわり2マスに店がある／ない
+      if (cell.near !== null) {
+        const { x, y } = cellXY(m, c);
+        const dx = Math.max(p.x - x, 0, x - (p.x + 1));
+        const dy = Math.max(p.y - y, 0, y - (p.y + 1));
+        if ((Math.max(dx, dy) <= 2) !== cell.near) return false;
+      }
       if (cell.poke && sk.flags !== 'off') {
         if (cell.poke === 'rflag' && sk.flags === 'smart') continue;
         if (!beside(m, p, c)) return false;
@@ -94,7 +159,7 @@ export function candidates(m: Morning, sk: Skill): { x: number; y: number }[] {
       if (cl.t === 'dir' && sk.fans) {
         const c = centerOf(o);
         const a = (Math.atan2(p.y + 1 - c.y, p.x + 1 - c.x) * 180) / Math.PI;
-        if (angDiff(a, o.ang) > cl.half + 0.5) return false;
+        if (angDiff(a, o.ang) > (o.half || cl.half) + 0.5) return false;
       }
       if (cl.t === 'near' && sk.near) {
         if (!beside(m, p, o.y * m.gw + o.x)) return false;
@@ -145,8 +210,11 @@ export interface BotReport {
   final: State;
 }
 
-/** mornings 朝ぶん（または定年まで）遊ぶ */
-export function runBot(o: { skill: SkillId | Skill; seed?: number; mornings?: number; dt?: number }): BotReport {
+/**
+ * mornings 朝ぶん（または定年まで）遊ぶ
+ *   core：芯だけ（M0 と同じ。道具・社員・栄転なし。最初の冬のあとは ふつうの店）で遊ぶ。1朝の腕前の差を測るテスト用
+ */
+export function runBot(o: { skill: SkillId | Skill; seed?: number; mornings?: number; dt?: number; core?: boolean }): BotReport {
   const sk: Skill = typeof o.skill === 'string' ? (SKILLS as Record<string, Skill>)[o.skill] : o.skill;
   const dt = o.dt ?? 1 / 30;
   const s = newState(o.seed ?? 1);
@@ -155,6 +223,11 @@ export function runBot(o: { skill: SkillId | Skill; seed?: number; mornings?: nu
   const r = () => (bseed = (bseed * 48271) % 2147483647) / 2147483647;
   const max = o.mornings ?? Infinity;
   while (s.phase !== 'retired' && rep.results.length < max) {
+    if (o.core) {
+      s.offer = null;
+      s.staff = [];
+      s.rank = 1;
+    } else botNight(s, sk);
     startMorning(s);
     drain(s);
     let wait = Math.max(0.15, sk.think + gauss(r) * sk.sd);
