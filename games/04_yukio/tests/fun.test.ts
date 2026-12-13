@@ -6,7 +6,7 @@ import { KINDS } from '../src/data/world';
 import { type MorningResult, centerOf, drain, newState, nextWeek, startMorning, step } from '../src/logic';
 import { type SkillId, median, runBot } from '../tools/bot';
 
-const SEEDS = 3;
+const SEEDS = 5; // 3回では 聞き込みの差（7ポイントほど）が ゆらぎで3を切ることがあった（M0.2）
 const cache = new Map<SkillId, { results: MorningResult[]; kubi: number[] }>();
 function play(sk: SkillId) {
   if (!cache.has(sk)) {
@@ -69,9 +69,9 @@ describe('雪原と手がかり', () => {
 });
 
 describe('はじめは簡単（M0.1：奥さん「初回から枠が多すぎて難しい」）', () => {
-  it('雪原は小さく始めて、だんだん広がる（4×5 → 5×6 → 6×8 → 7×10）', () => {
-    expect(fieldOf(0)).toEqual({ w: 4, h: 5 });
-    expect(fieldOf(5)).toEqual({ w: 5, h: 6 });
+  it('雪原は小さく始めて、だんだん広がる（5×6 → 6×7 → 6×8 → 7×10）', () => {
+    expect(fieldOf(0)).toEqual({ w: 5, h: 6 });
+    expect(fieldOf(5)).toEqual({ w: 6, h: 7 });
     expect(fieldOf(15)).toEqual({ w: 6, h: 8 });
     expect(fieldOf(30)).toEqual({ w: 7, h: 10 });
   });

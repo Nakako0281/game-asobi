@@ -4,7 +4,7 @@
 // 真顔の事務文書で、内容だけがおかしい
 import { BAL, stampsOf } from './balance';
 import { CHAINS, type ObjKind, RIVAL, TOWNS } from './data/world';
-import { type MorningResult, clockText, weekName } from './logic';
+import { type MorningResult, type Winter, clockText, weekName } from './logic';
 
 /** 掘りあてた外れの物が、原因の欄でどう書かれるか（「〜こと」につながる形） */
 const CAUSE: Record<ObjKind, (name: string) => string> = {
@@ -83,8 +83,9 @@ export function writePaper(r: MorningResult, part: string): PaperText {
   }
   const stamps = stampsOf(r.paper);
   if (r.paper === 'none') {
-    const at = r.openAt < BAL.clock.open - 0.5 ? `${clockText(r.openAt)}に開店（早い！）。` : '6:00に開店。';
-    body.push(`${at}いつもどおり営業しました。`);
+    // 早く見つけても、店は定刻の 6:00 に開ける（奥さん 2026-12-13：営業した時間は時間どおりに書く）
+    body.push('本日、定刻の6:00に開店し、翌1:00まで営業しました。');
+    if (r.openAt < BAL.clock.open - 0.5) body.push(`店は${clockText(r.openAt)}に見つけました。`);
     if (causes.length) body.push(`なお、${causes[0]}。`);
     return { kind: 'none', title: '本日 始末書なし！', head, body, stamps };
   }
@@ -110,4 +111,78 @@ export function careerLine(o: { stores: number; kubi: number; papers: Record<str
   const heavy = o.papers.s1 + o.papers.s2 + o.papers.s3 + o.papers.s4 + o.papers.s5 + o.papers.kyugyo;
   const kubi = o.kubi ? `${o.kubi}回クビになり、${o.stores}つのコンビニを渡り歩いた` : '一度もクビにならず、同じ店を守りぬいた';
   return `冬野雪夫、${years}年で ${kubi}。書いた始末書は ${heavy}枚。`;
+}
+
+// ---- 年度末の店長業務評価書（春の画面のあと。M0.2：奥さん 2026-12-13「一見かたい、ちゃんとした書類に。日本の会社を感じるような」）
+
+export type Grade = 'S' | 'A' | 'B' | 'C' | 'D';
+
+/** 総合評価：定刻に開けた回数で決める。臨時休業があれば C まで、クビになった冬は D */
+export function gradeOf(w: Winter): Grade {
+  const n = BAL.career.weeks;
+  const ok = w.papers.none;
+  let g: Grade = ok >= n ? 'S' : ok >= n - 2 ? 'A' : ok >= n - 5 ? 'B' : ok >= n - 8 ? 'C' : 'D';
+  if (w.papers.kyugyo > 0 && (g === 'S' || g === 'A' || g === 'B')) g = 'C';
+  if ((w.kubi ?? 0) > 0) g = 'D';
+  return g;
+}
+
+const REMARK: Record<Grade, string[]> = {
+  S: [
+    '一度の遅延もなく、雪国の店長の鑑である。本部でも話題となっており、社内報への掲載を検討している。',
+    '全日、定刻どおりの開店であった。その働きぶりは、他店の模範とするに足る。',
+  ],
+  A: [
+    '概ね良好である。来期は始末書ゼロを目標とされたい。',
+    '安定した店舗運営であった。わずかな遅延についても、原因の分析を怠らぬよう求める。',
+  ],
+  B: [
+    '可もなく不可もなし。雪は毎年降るものである。備えられたい。',
+    '遅延が散見された。店舗の所在を把握する努力を、一層求める。',
+  ],
+  C: [
+    '遅延が目立つ。本部としても看過できない。猛省を求める。',
+    'お客様は雪の中でお待ちである。その意味を、よく考えられたい。',
+  ],
+  D: [
+    '極めて遺憾である。来期に改善が見られない場合、しかるべき措置を検討する。',
+    '本部として、到底容認できる内容ではない。店長としての自覚を強く求める。',
+  ],
+};
+
+/** 最後に添える一言（「なお、」。かたい文の中の、ずれた一言） */
+const NOTE = [
+  'なお、パートの{p}さんからの評判は、大変よい。',
+  'なお、軽トラックの駐車位置は、毎晩記録しておくこと。',
+  'なお、堀田様より寄せられた「庭の穴」に関する件は、当社とは無関係と判断した。',
+  'なお、店舗の屋根に旗を立てる件は、本部で引き続き検討する。',
+  'なお、店舗前で発見された はにわ については、教育委員会に届け出済みである。',
+  'なお、肉まんの売上は前年を上回った。引き続き注力されたい。',
+  'なお、除雪の際は、近隣の豆腐工場の屋根を傷つけぬよう注意されたい。',
+];
+
+export interface ReviewText {
+  title: string;
+  grade: Grade;
+  /** 本部長の所見（1文ずつ） */
+  remark: string[];
+  /** 日付（年度末） */
+  date: string;
+  company: string;
+}
+
+export function writeReview(w: Winter, part: string, pick: number): ReviewText {
+  const grade = gradeOf(w);
+  const year = (w.year ?? 0) + 1;
+  const rs = REMARK[grade];
+  const remark = [rs[pick % rs.length]];
+  if ((w.kubi ?? 0) > 0) remark.unshift('前任店舗での事情は聞いている。当社においては、心機一転、励まれたい。');
+  remark.push(NOTE[(pick >> 3) % NOTE.length].replace('{p}', part));
+  return {
+    title: `第${year}期　店長業務評価書`,
+    grade,
+    remark,
+    date: `${year}年目　3月31日`,
+    company: `株式会社${CHAINS[w.chain ?? 0].name}`,
+  };
 }

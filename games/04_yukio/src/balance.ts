@@ -9,9 +9,10 @@ export type Snow = 'light' | 'normal' | 'heavy';
 export const BAL = {
   // 雪原の広さ（マス）。店は 2×2。これまでに遊んだ朝の数 upto まで、この広さ（M0.1：はじめは小さく）
   //   M2 の栄転（大きい店ほど雪原が広い）で、この順番を置きかえる予定
+  //   M0.2：4×5 は簡単すぎた（奥さん 2026-12-13）。縦横1つずつ増やした
   fields: [
-    { upto: 4, w: 4, h: 5 },
-    { upto: 12, w: 5, h: 6 },
+    { upto: 4, w: 5, h: 6 },
+    { upto: 12, w: 6, h: 7 },
     { upto: 24, w: 6, h: 8 },
     { upto: Infinity, w: 7, h: 10 },
   ],

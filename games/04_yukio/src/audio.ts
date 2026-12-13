@@ -1,4 +1,5 @@
-// 効果音はすべて Web Audio で合成する（音声ファイルは使わない）
+// 効果音と BGM は、すべて Web Audio で合成する（音声ファイルは使わない）
+// BGM（M0.2：奥さん 2026-12-13「BGM ちょっとほしい」）：場面ごとに曲を変える。遅れても曲は急かさない（損失の追い回しはしない）
 // はにわ（games/03_haniwa/src/audio.ts）の土台を使い回し、雪とコンビニの音を足した
 
 export class Sfx {
@@ -26,6 +27,91 @@ export class Sfx {
     this.noise = c.createBuffer(1, c.sampleRate, c.sampleRate);
     const d = this.noise.getChannelData(0);
     for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+    // 画面が見えないあいだは音を止める（スマホでほかのアプリに切りかえたとき）
+    document.addEventListener('visibilitychange', () => {
+      if (!this.ctx) return;
+      if (document.hidden) this.ctx.suspend().catch(() => {});
+      else this.ctx.resume().catch(() => {});
+    });
+    window.setInterval(() => this.schedule(), 90);
+    this.music(this.want);
+  }
+
+  // ---------------------------------------------------------------- BGM
+
+  private want: SongId | null = null;
+  private song: SongId | null = null;
+  private songGain: GainNode | null = null;
+  private nextT = 0;
+  private stepN = 0;
+
+  /** 曲を変える（null で止める）。同じ曲なら何もしない */
+  music(id: SongId | null) {
+    this.want = id;
+    const c = this.ctx;
+    if (!c || id === this.song) return;
+    if (this.songGain) {
+      const g = this.songGain;
+      g.gain.setTargetAtTime(0.0001, c.currentTime, 0.25);
+      window.setTimeout(() => g.disconnect(), 1500);
+    }
+    this.song = id;
+    this.songGain = null;
+    if (!id) return;
+    const g = c.createGain();
+    g.gain.setValueAtTime(0.0001, c.currentTime);
+    g.gain.setTargetAtTime(SONGS[id].vol, c.currentTime + 0.1, 0.4);
+    g.connect(this.master);
+    this.songGain = g;
+    this.nextT = c.currentTime + 0.15;
+    this.stepN = 0;
+  }
+
+  /** 少し先まで音符を並べる（先読み） */
+  private schedule() {
+    const c = this.ctx;
+    if (!c || !this.song || !this.songGain || c.state !== 'running') return;
+    const sg = SONGS[this.song];
+    const dt = 60 / sg.bpm / 2; // 8分音符
+    while (this.nextT < c.currentTime + 0.35) {
+      const i = this.stepN % sg.mel.length;
+      const m = sg.mel[i];
+      if (m !== null) this.note(m, this.nextT, dt * sg.melLen, sg.melType, 0.55);
+      const b = sg.bass[i % sg.bass.length];
+      if (b !== null) this.note(b, this.nextT, dt * 3.5, 'sine', 0.7);
+      if (sg.tick && i % 2 === 1) this.hat(this.nextT);
+      this.nextT += dt;
+      this.stepN++;
+    }
+  }
+
+  private note(midi: number, t: number, dur: number, type: OscillatorType, vol: number) {
+    const c = this.ctx!;
+    const f = 440 * Math.pow(2, (midi - 69) / 12);
+    const o = c.createOscillator();
+    const g = c.createGain();
+    o.type = type;
+    o.frequency.setValueAtTime(f, t);
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(vol, t + 0.012);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    o.connect(g).connect(this.songGain!);
+    o.start(t);
+    o.stop(t + dur + 0.03);
+  }
+
+  private hat(t: number) {
+    const c = this.ctx!;
+    const s = c.createBufferSource();
+    s.buffer = this.noise;
+    const f = c.createBiquadFilter();
+    f.type = 'highpass';
+    f.frequency.value = 7000;
+    const g = c.createGain();
+    g.gain.setValueAtTime(0.12, t);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.04);
+    s.connect(f).connect(g).connect(this.songGain!);
+    s.start(t, Math.random() * 0.5, 0.06);
   }
 
   setMuted(m: boolean) {
@@ -149,3 +235,67 @@ export class Sfx {
     this.tone(660, 0.05, 'square', 0.05);
   }
 }
+
+// ---------------------------------------------------------------- 曲（MIDI の音の高さ。null は休み。1つが8分音符）
+
+export type SongId = 'night' | 'morning' | 'spring';
+interface Song {
+  bpm: number;
+  vol: number;
+  /** メロディ（オルゴールのような音）と、その長さ（8分音符いくつ分） */
+  mel: (number | null)[];
+  melType: OscillatorType;
+  melLen: number;
+  /** ベース（長さは mel と同じか、その約数） */
+  bass: (number | null)[];
+  /** 裏拍の小さなシャカ */
+  tick: boolean;
+}
+const _ = null;
+const SONGS: Record<SongId, Song> = {
+  // 夜とタイトル：しんしんと降る雪。ゆっくりのオルゴール（ラ・ド・レ・ミ・ソ）
+  night: {
+    bpm: 76,
+    vol: 0.09,
+    melType: 'triangle',
+    melLen: 2.2,
+    mel: [
+      76, _, 72, _, 74, _, _, _, 76, _, 79, _, 76, _, _, _,
+      74, _, 72, _, 69, _, _, _, 72, _, 74, _, 72, _, _, _,
+      76, _, 72, _, 74, _, _, _, 79, _, 81, _, 79, _, 76, _,
+      74, _, 76, _, 72, _, _, _, 69, _, _, _, _, _, _, _,
+    ],
+    bass: [45, _, _, _, 52, _, _, _, 41, _, _, _, 48, _, _, _, 48, _, _, _, 43, _, _, _, 45, _, _, _, 52, _, _, _],
+    tick: false,
+  },
+  // 朝：雪をこいで店を探す。少し前に進む感じ（急かしすぎない）
+  morning: {
+    bpm: 128,
+    vol: 0.07,
+    melType: 'triangle',
+    melLen: 1.4,
+    mel: [
+      69, _, 72, 74, 76, _, 74, _, 72, _, 69, _, 72, _, _, _,
+      67, _, 69, 72, 74, _, 72, _, 69, _, 67, _, 69, _, _, _,
+      69, _, 72, 74, 76, _, 79, _, 81, _, 79, _, 76, _, 74, _,
+      72, _, 74, _, 76, _, 72, _, 69, _, _, _, _, _, _, _,
+    ],
+    bass: [45, _, 57, _, 45, _, 57, _, 41, _, 53, _, 41, _, 53, _, 43, _, 55, _, 43, _, 55, _, 45, _, 57, _, 45, _, 57, _],
+    tick: true,
+  },
+  // 春：桜。明るい長調（ド・レ・ミ・ソ・ラ）
+  spring: {
+    bpm: 96,
+    vol: 0.09,
+    melType: 'sine',
+    melLen: 2,
+    mel: [
+      72, _, 76, _, 79, _, 81, _, 79, _, 76, _, 74, _, _, _,
+      72, _, 74, _, 76, _, 79, _, 76, _, 74, _, 72, _, _, _,
+      81, _, 79, _, 76, _, 79, _, 84, _, 81, _, 79, _, 76, _,
+      74, _, 76, _, 74, _, 72, _, 72, _, _, _, _, _, _, _,
+    ],
+    bass: [48, _, _, _, 55, _, _, _, 53, _, _, _, 48, _, _, _, 45, _, _, _, 52, _, _, _, 43, _, _, _, 55, _, _, _],
+    tick: false,
+  },
+};

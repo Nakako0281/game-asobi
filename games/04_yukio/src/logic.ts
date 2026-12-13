@@ -5,7 +5,7 @@
 // 掘る（3割）：押している間だけ掘れる。押しつづけるほど速い
 // 遅れた分だけ業績が下がり、0 でクビ → 別のチェーンに再就職して続ける。40歳から60歳の定年まで（1冬12朝）
 import { BAL, MIN_PER_SEC, type Paper, type Snow, digSecs, digSpeed, fieldOf, objCount, paperOf, probeSecs, salesShare, walkSpeed } from './balance';
-import { CHAINS, FORECAST, KINDS, LINES, type Feel, type ObjKind, SURNAMES, TOWNS, dirName } from './data/world';
+import { CHAINS, CHAT_ODDS, CHATTER, FORECAST, KINDS, LINES, type Feel, type ObjKind, SURNAMES, TOWNS, dirName } from './data/world';
 
 export const SAVE_VERSION = 2; // M0.1：雪原の広さが変わる・売上・始末書の段階
 
@@ -38,6 +38,20 @@ export interface Cell {
   /** 掘った量（0〜1。1 で掘りきった） */
   dug: number;
   poke: Poke | null;
+}
+
+/** 冬が終わったときの まとめ（春の画面と、年度末の評価書に出す） */
+export interface Winter {
+  age: number;
+  papers: Record<Paper, number>;
+  gyoseki: number;
+  sales: number;
+  /** 何年目の冬か（0から）・その冬の終わりの店・遅れた時間の合計（分）・クビの回数（M0.2 から） */
+  year?: number;
+  chain?: number;
+  town?: number;
+  late?: number;
+  kubi?: number;
 }
 
 export interface Morning {
@@ -140,7 +154,10 @@ export interface State {
   /** この冬の書類と、冬が終わったときの まとめ（春の画面に出す。見たら spring を false にする） */
   winter: Record<Paper, number>;
   winterSales: number;
-  lastWinter: { age: number; papers: Record<Paper, number>; gyoseki: number; sales: number } | null;
+  /** この冬に遅れた時間（分）と、クビになった回数（M0.2。前の版のセーブにはないことがある） */
+  winterLate?: number;
+  winterKubi?: number;
+  lastWinter: Winter | null;
   /** これまでの売上の合計（円） */
   salesTotal: number;
   spring: boolean;
@@ -234,7 +251,7 @@ export function planNight(s: State) {
       }
     }
   }
-  s.forecast = pickOf(s, FORECAST[s.nextSnow]);
+  s.forecast = rand(s) < CHAT_ODDS[s.nextSnow] ? pickOf(s, CHATTER) : pickOf(s, FORECAST[s.nextSnow]);
 }
 
 // ---------------------------------------------------------------- 雪原を作る
@@ -534,6 +551,7 @@ function finish(s: State) {
   s.lateTotal += late;
   s.salesTotal += sales;
   s.winterSales += sales;
+  s.winterLate = (s.winterLate ?? 0) + late;
   const r: MorningResult = {
     year: s.year,
     week: s.week,
@@ -569,6 +587,7 @@ export function nextWeek(s: State) {
   if (s.phase !== 'result') return;
   if (s.last?.fired) {
     s.kubi++;
+    s.winterKubi = (s.winterKubi ?? 0) + 1;
     s.stores++;
     s.chain = (s.chain + 1) % CHAINS.length;
     let t = ri(s, TOWNS.length);
@@ -580,9 +599,21 @@ export function nextWeek(s: State) {
   s.m = null;
   s.week++;
   if (s.week >= BAL.career.weeks) {
-    s.lastWinter = { age: ageOf(s), papers: s.winter, gyoseki: s.gyoseki, sales: s.winterSales };
+    s.lastWinter = {
+      age: ageOf(s),
+      papers: s.winter,
+      gyoseki: s.gyoseki,
+      sales: s.winterSales,
+      year: s.year,
+      chain: s.chain,
+      town: s.town,
+      late: s.winterLate ?? 0,
+      kubi: s.winterKubi ?? 0,
+    };
     s.winter = zeroPapers();
     s.winterSales = 0;
+    s.winterLate = 0;
+    s.winterKubi = 0;
     s.spring = true;
     s.week = 0;
     s.year++;
