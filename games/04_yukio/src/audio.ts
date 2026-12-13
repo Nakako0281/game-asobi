@@ -2,6 +2,9 @@
 // BGM（M0.2：奥さん 2026-12-13「BGM ちょっとほしい」）：場面ごとに曲を変える。遅れても曲は急かさない（損失の追い回しはしない）
 // はにわ（games/03_haniwa/src/audio.ts）の土台を使い回し、雪とコンビニの音を足した
 
+/** 全体の音量（M2.2 で 0.5 → 0.8） */
+const MASTER = 0.8;
+
 export class Sfx {
   private ctx: AudioContext | null = null;
   private master!: GainNode;
@@ -22,7 +25,7 @@ export class Sfx {
     }
     const c = this.ctx;
     this.master = c.createGain();
-    this.master.gain.value = this.muted ? 0 : 0.5;
+    this.master.gain.value = this.muted ? 0 : MASTER;
     this.master.connect(c.destination);
     this.noise = c.createBuffer(1, c.sampleRate, c.sampleRate);
     const d = this.noise.getChannelData(0);
@@ -76,9 +79,14 @@ export class Sfx {
     while (this.nextT < c.currentTime + 0.35) {
       const i = this.stepN % sg.mel.length;
       const m = sg.mel[i];
-      if (m !== null) this.note(m, this.nextT, dt * sg.melLen, sg.melType, 0.55);
+      if (m !== null) {
+        if (sg.melType === 'bell') this.bell(m, this.nextT, dt * sg.melLen, 0.5);
+        else this.note(m, this.nextT, dt * sg.melLen, sg.melType, 0.55);
+      }
       const b = sg.bass[i % sg.bass.length];
       if (b !== null) this.note(b, this.nextT, dt * 3.5, 'sine', 0.7);
+      if (sg.pad && i % 16 === 0) this.pad(sg.pad[(i / 16) % sg.pad.length], this.nextT, dt * 16);
+      if (sg.jingle && sg.jingle.includes(i % 16)) this.jingle(this.nextT, i % 8 === 0 ? 1 : 0.6);
       if (sg.tick && i % 2 === 1) this.hat(this.nextT);
       this.nextT += dt;
       this.stepN++;
@@ -100,6 +108,75 @@ export class Sfx {
     o.stop(t + dur + 0.03);
   }
 
+  /** 鐘・チェレスタのような音（M2.2：奥さん「冬っぽい曲に」）。基音と、少しずれた高い倍音 */
+  private bell(midi: number, t: number, dur: number, vol: number) {
+    const c = this.ctx!;
+    const f = 440 * Math.pow(2, (midi - 69) / 12);
+    for (const [k, v, d] of [[1, 1, 1], [2.76, 0.22, 0.35], [5.4, 0.08, 0.15]] as const) {
+      const o = c.createOscillator();
+      const g = c.createGain();
+      o.type = 'sine';
+      o.frequency.setValueAtTime(f * k, t);
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(vol * v, t + 0.005);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + dur * d);
+      o.connect(g).connect(this.songGain!);
+      o.start(t);
+      o.stop(t + dur * d + 0.03);
+    }
+  }
+
+  /** うしろで しんしんと鳴る和音（ゆっくり出て、ゆっくり消える） */
+  private pad(chord: number[], t: number, dur: number) {
+    const c = this.ctx!;
+    const lp = c.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.value = 1100;
+    const g = c.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(0.1, t + dur * 0.3);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur * 1.05);
+    lp.connect(g).connect(this.songGain!);
+    for (const m of chord) {
+      const o = c.createOscillator();
+      o.type = 'triangle';
+      o.frequency.value = 440 * Math.pow(2, (m - 69) / 12);
+      o.connect(lp);
+      o.start(t);
+      o.stop(t + dur * 1.1);
+    }
+  }
+
+  /** そりの鈴（シャンシャン）：高い音のノイズを 3回 小さくふる＋金属の響き */
+  private jingle(t: number, vol: number) {
+    const c = this.ctx!;
+    for (let k = 0; k < 3; k++) {
+      const s = c.createBufferSource();
+      s.buffer = this.noise;
+      const f = c.createBiquadFilter();
+      f.type = 'bandpass';
+      f.frequency.value = 7200;
+      f.Q.value = 1.6;
+      const g = c.createGain();
+      const tt = t + k * 0.022;
+      g.gain.setValueAtTime(0.28 * vol * (1 - k * 0.25), tt);
+      g.gain.exponentialRampToValueAtTime(0.0001, tt + 0.07);
+      s.connect(f).connect(g).connect(this.songGain!);
+      s.start(tt, Math.random() * 0.5, 0.09);
+    }
+    for (const fr of [3150, 4230]) {
+      const o = c.createOscillator();
+      const g = c.createGain();
+      o.type = 'sine';
+      o.frequency.value = fr;
+      g.gain.setValueAtTime(0.035 * vol, t);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.12);
+      o.connect(g).connect(this.songGain!);
+      o.start(t);
+      o.stop(t + 0.15);
+    }
+  }
+
   private hat(t: number) {
     const c = this.ctx!;
     const s = c.createBufferSource();
@@ -116,7 +193,7 @@ export class Sfx {
 
   setMuted(m: boolean) {
     this.muted = m;
-    if (this.ctx) this.master.gain.setTargetAtTime(m ? 0 : 0.5, this.ctx.currentTime, 0.05);
+    if (this.ctx) this.master.gain.setTargetAtTime(m ? 0 : MASTER, this.ctx.currentTime, 0.05);
   }
 
   private tone(freq: number, dur: number, type: OscillatorType, vol: number, when = 0, slideTo?: number) {
@@ -171,6 +248,14 @@ export class Sfx {
   }
 
   /** ざくっ（掘る1かき）。k：速さ（0〜1） */
+  /** 金属探知機（M2.2）：近くに店があれば 高く2回「ピピッ」、なければ 低く1回 */
+  detect(near: boolean) {
+    if (near) {
+      this.tone(1760, 0.07, 'square', 0.06, 0.12);
+      this.tone(1760, 0.07, 'square', 0.06, 0.22);
+    } else this.tone(520, 0.1, 'square', 0.035, 0.12);
+  }
+
   dig(k: number) {
     const p = 1 + (Math.random() - 0.5) * 0.2;
     this.burst(700 * p, 0.8, 0.09 + k * 0.03, 0.1 + k * 0.05);
@@ -253,51 +338,63 @@ export type SongId = 'night' | 'morning' | 'spring';
 interface Song {
   bpm: number;
   vol: number;
-  /** メロディ（オルゴールのような音）と、その長さ（8分音符いくつ分） */
+  /** メロディ（オルゴールや鐘のような音）と、その長さ（8分音符いくつ分） */
   mel: (number | null)[];
-  melType: OscillatorType;
+  melType: OscillatorType | 'bell';
   melLen: number;
   /** ベース（長さは mel と同じか、その約数） */
   bass: (number | null)[];
+  /** うしろの和音（16ステップ＝2小節ごとに1つ） */
+  pad?: number[][];
+  /** そりの鈴を鳴らす位置（16ステップの中の何番目か） */
+  jingle?: number[];
   /** 裏拍の小さなシャカ */
   tick: boolean;
 }
 const _ = null;
+/** 2小節（16ステップ）ごとの根音から、ベースを作る（根音・5度・オクターブ・5度） */
+const walk = (roots: number[], every = 4) =>
+  roots.flatMap((r) => Array.from({ length: 16 }, (_x, k) => (k % every === 0 ? [r, r + 7, r + 12, r + 7][(k / every) % 4] : null)));
+// M2.2（奥さん「BGM もう少し大きく、曲は冬っぽいものに」）：鐘の音のメロディ、そりの鈴、しんしんとした和音。全体の音量を 1.6倍、BGM はさらに 1.7倍（効果音が 埋もれないように）
 const SONGS: Record<SongId, Song> = {
-  // 夜とタイトル：しんしんと降る雪。ゆっくりのオルゴール（ラ・ド・レ・ミ・ソ）
+  // 夜とタイトル：雪の夜。ゆっくりの鐘と、うしろの和音。ときどき遠くで そりの鈴
   night: {
-    bpm: 76,
-    vol: 0.09,
-    melType: 'triangle',
-    melLen: 2.2,
+    bpm: 72,
+    vol: 0.16,
+    melType: 'bell',
+    melLen: 5,
     mel: [
-      76, _, 72, _, 74, _, _, _, 76, _, 79, _, 76, _, _, _,
-      74, _, 72, _, 69, _, _, _, 72, _, 74, _, 72, _, _, _,
-      76, _, 72, _, 74, _, _, _, 79, _, 81, _, 79, _, 76, _,
-      74, _, 76, _, 72, _, _, _, 69, _, _, _, _, _, _, _,
+      76, _, _, _, 74, _, 72, _, 69, _, _, _, 72, _, 74, _,
+      76, _, _, _, 79, _, 76, _, 74, _, _, _, _, _, _, _,
+      72, _, _, _, 74, _, 72, _, 71, _, _, _, 67, _, 69, _,
+      69, _, _, _, _, _, _, _, 64, _, 67, _, 69, _, _, _,
     ],
-    bass: [45, _, _, _, 52, _, _, _, 41, _, _, _, 48, _, _, _, 48, _, _, _, 43, _, _, _, 45, _, _, _, 52, _, _, _],
+    bass: walk([45, 48, 43, 45], 8),
+    pad: [[57, 60, 64], [55, 60, 64], [55, 59, 62], [57, 60, 64]],
+    jingle: [0],
     tick: false,
   },
-  // 朝：雪をこいで店を探す。少し前に進む感じ（急かしすぎない）
+  // 朝：雪の中を そりで進む感じ。鈴が4分音符で シャンシャン（急かしすぎない速さ）
   morning: {
-    bpm: 128,
-    vol: 0.07,
-    melType: 'triangle',
-    melLen: 1.4,
+    bpm: 120,
+    vol: 0.12,
+    melType: 'bell',
+    melLen: 2.5,
     mel: [
-      69, _, 72, 74, 76, _, 74, _, 72, _, 69, _, 72, _, _, _,
-      67, _, 69, 72, 74, _, 72, _, 69, _, 67, _, 69, _, _, _,
-      69, _, 72, 74, 76, _, 79, _, 81, _, 79, _, 76, _, 74, _,
-      72, _, 74, _, 76, _, 72, _, 69, _, _, _, _, _, _, _,
+      69, _, 72, _, 76, _, 74, 72, 74, _, 76, _, 72, _, _, _,
+      67, _, 69, _, 72, _, 71, 69, 71, _, 72, _, 69, _, _, _,
+      69, _, 72, _, 76, _, 79, _, 81, _, 79, _, 76, _, 74, _,
+      72, _, 74, _, 76, _, 71, _, 69, _, _, _, _, _, _, _,
     ],
-    bass: [45, _, 57, _, 45, _, 57, _, 41, _, 53, _, 41, _, 53, _, 43, _, 55, _, 43, _, 55, _, 45, _, 57, _, 45, _, 57, _],
-    tick: true,
+    bass: walk([45, 43, 41, 40]),
+    pad: [[57, 60, 64], [55, 59, 62], [53, 57, 60], [52, 56, 59]],
+    jingle: [0, 2, 4, 6, 8, 10, 12, 14],
+    tick: false,
   },
   // 春：桜。明るい長調（ド・レ・ミ・ソ・ラ）
   spring: {
     bpm: 96,
-    vol: 0.09,
+    vol: 0.15,
     melType: 'sine',
     melLen: 2,
     mel: [

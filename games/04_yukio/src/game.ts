@@ -379,6 +379,12 @@ export class Game {
         if (e.by !== undefined && Math.random() < 0.45) this.crewSay(e.by, 'probe');
         this.sfx.probe(e.feel);
         this.popAt(e.cell, FEEL_NAME[e.feel], e.feel === 'flat' ? '#a8471c' : '#33507a', 15);
+        // 金属探知機の結果は 言葉で出す（M2.2：奥さん「×の上の ！や○ のマークは意味がわからない」）
+        if (m.cells[e.cell].near !== null) {
+          const near = m.cells[e.cell].near;
+          this.sfx.detect(!!near);
+          this.popAt(e.cell, near ? 'ピピッ！ 近くに店がある' : '近くに 店は ない', near ? '#d0611f' : '#6a7a8a', 13, -44, 1.8); // マスの下に出す（上は 手ざわりの言葉）
+        }
         break;
       case 'dug': {
         if (e.obj < 0) {
@@ -554,9 +560,9 @@ export class Game {
     return { x: x0 + (x + 0.5) * cs, y: y0 + (y + 0.5) * cs };
   }
 
-  private popAt(c: number, t: string, col: string, size: number) {
+  private popAt(c: number, t: string, col: string, size: number, up = 0, life = 1.1) {
     const { x, y } = this.cellCenter(c);
-    this.pops.push({ x, y: y - 20, text: t, col, size, life: 1.1, max: 1.1 });
+    this.pops.push({ x, y: y - 20 - up, text: t, col, size, life, max: life });
   }
 
   private startMorning() {
@@ -1319,17 +1325,15 @@ export class Game {
       if (cell.obj >= 0 && m.objs[cell.obj].found) continue;
       if (cell.dug >= 1) drawEmptyPit(this.pen, px, py, cs);
       else if (cell.dug > 0) drawDigging(this.pen, px, py, cs, cell.dug);
+      // 金属探知機：近くに店があったマスは、うすく だいだい色に光る（マークは出さない。M2.2）
+      if (cell.near && cell.dug < 1) {
+        c.fillStyle = 'rgba(255,170,60,0.22)';
+        c.beginPath();
+        c.roundRect(px + 3, py + 3, cs - 6, cs - 6, 8);
+        c.fill();
+      }
       if (cell.poke && cell.dug < 1) drawPoke(this.pen, cell.poke, px + cs / 2, py + cs / 2, s.chain, this.time);
       if (cell.feel !== null && cell.dug < 1) drawFeel(this.pen, cell.feel, px + cs / 2, py + cs / 2 + (cell.poke ? 10 : 0));
-      // 金属探知機：まわり2マスに店がある（ピピッ）／ない
-      if (cell.near !== null && cell.dug < 1) {
-        const bx = px + cs - 11;
-        const by = py + 11;
-        if (cell.near) {
-          this.pen.circle(bx, by, 7, { fill: '#e8743b', lw: 1.4 });
-          text(c, '!', bx, by + 1, 11, '#fff');
-        } else this.pen.circle(bx, by, 5, { fill: '#c8d2dc', lw: 1.2 });
-      }
     }
     // 掘りあてた物
     m.objs.forEach((o, i) => {
@@ -1454,7 +1458,7 @@ export class Game {
     else if (m.crew.length && s.staff.every((st) => st.worked < 2))
       hint = ['社員は 自分で動いてくれる', '探す係（ゾンデ棒）：あちこち刺す', '掘る係：冬野店長が掘りはじめたマスを 掘りつづける'];
     else if (m.cells.some((x) => x.near !== null) && s.mornings < 40 && m.probes < 3)
-      hint = ['金属探知機：刺したマスの まわり2マスに', '店があれば ！、なければ ○'];
+      hint = ['金属探知機：刺すと「ピピッ！」で', 'まわり2マスに 店があるか 分かる（だいだい色に光る）'];
     else if (s.mornings < 3 && (!this.usedProbe || !this.usedDig))
       hint = ['タップ：ゾンデ棒で刺す（下に何があるか）', '長押し：掘る（押しつづけるほど速い）', '店は ひらたい屋根で 2×2 マス'];
     else if (s.mornings < 6 && m.cells.some((x) => x.poke)) {
