@@ -38,8 +38,8 @@ export function text(
 }
 
 /** 長い文を幅 w で折り返す（日本語なので1文字ずつ。数字や英字のつながりは切らない） */
-export function wrap(c: CanvasRenderingContext2D, s: string, w: number, size: number): string[] {
-  c.font = `600 ${size}px ${FONT}`;
+export function wrap(c: CanvasRenderingContext2D, s: string, w: number, size: number, font = `600 ${size}px ${FONT}`): string[] {
+  c.font = font;
   const out: string[] = [];
   let line = '';
   for (const ch of s.match(/[0-9A-Za-z:,.+%]+|./gu) ?? []) {
@@ -289,7 +289,10 @@ export interface Look {
   scarf: string;
   /** 顔の特徴：めがね（謎の新人はサングラス）・ひげ（地元のおじいちゃん）・ヘルメット（元除雪車の運転手） */
   face?: 'shades' | 'beard' | 'helmet' | 'glasses';
+  /** 帽子の形（M2.3）：ぼんぼり付きニット・ぼんぼりなし・耳あて付き・耳あて（帽子なし）・ハンチング・ほっかむり */
+  hatStyle?: HatStyle;
 }
+export type HatStyle = 'pom' | 'plain' | 'earflap' | 'band' | 'cap' | 'hood';
 export const YUKIO_LOOK: Look = { hat: '#d9534a', coat: '#33507a', scarf: '#f2b544' };
 
 /** 雪夫（と社員）。tool：掘るときの道具（ママさんダンプは 大きな板） */
@@ -347,11 +350,36 @@ export function drawYukio(
     // 安全ヘルメット
     pen.ellipse(0, -46, 11.5, 9, { fill: L.hat, lw: 1.8 }, 0, Math.PI, Math.PI * 2);
     pen.rect(-13, -47, 26, 3, { fill: L.hat, lw: 1.4 }, 1.5);
+  } else if (L.hatStyle === 'band') {
+    // 耳あて（帽子なし。髪が見える）
+    pen.ellipse(0, -47, 10.2, 6, { fill: '#4a3a30', lw: 1.6 }, 0, Math.PI, Math.PI * 2);
+    c.strokeStyle = '#2a2a2a';
+    c.lineWidth = 2.4;
+    c.beginPath();
+    c.arc(0, -42, 11, Math.PI * 1.05, Math.PI * 1.95);
+    c.stroke();
+    pen.circle(-10.5, -40, 3.8, { fill: L.hat, lw: 1.4 });
+    pen.circle(10.5, -40, 3.8, { fill: L.hat, lw: 1.4 });
+  } else if (L.hatStyle === 'cap') {
+    // ハンチング（つば付き）
+    pen.ellipse(0, -47, 11, 6.5, { fill: L.hat, lw: 1.8 }, 0, Math.PI, Math.PI * 2);
+    pen.ellipse(3, -47, 12, 2.6, { fill: L.hat, lw: 1.4 });
+  } else if (L.hatStyle === 'hood') {
+    // ほっかむり（手ぬぐいを かぶって あごの下で結ぶ）
+    pen.ellipse(0, -46, 11.5, 8.5, { fill: L.hat, lw: 1.8 }, 0, Math.PI, Math.PI * 2);
+    pen.rect(-11.5, -47, 3.5, 13, { fill: L.hat, lw: 1.3 }, 1.5);
+    pen.rect(8, -47, 3.5, 13, { fill: L.hat, lw: 1.3 }, 1.5);
+    pen.circle(0, -31.5, 2.4, { fill: L.hat, lw: 1.2 });
+    for (let i = 0; i < 3; i++) pen.dot(-5 + i * 5, -50 + (i % 2) * 2, 1.1, 'rgba(255,255,255,0.8)');
   } else {
-    // ニット帽
+    // ニット帽（earflap は 耳あて付き、plain は ぼんぼりなし）
+    if (L.hatStyle === 'earflap') {
+      pen.rect(-12, -46, 5, 11, { fill: L.hat, lw: 1.4 }, 2.5);
+      pen.rect(7, -46, 5, 11, { fill: L.hat, lw: 1.4 }, 2.5);
+    }
     pen.ellipse(0, -47, 10.5, 7, { fill: L.hat, lw: 1.8 }, 0, Math.PI, Math.PI * 2);
-    pen.rect(-10.5, -48, 21, 4, { fill: '#f2ede4', lw: 1.4 }, 2);
-    pen.circle(0, -56, 3.2, { fill: '#f2ede4', lw: 1.3 });
+    pen.rect(-10.5, -48, 21, 4, { fill: L.hatStyle === 'earflap' ? L.hat : '#f2ede4', lw: 1.4 }, 2);
+    if (L.hatStyle !== 'plain') pen.circle(0, -56, 3.2, { fill: '#f2ede4', lw: 1.3 });
   }
   // マフラー
   pen.rect(-9, -33, 18, 4, { fill: L.scarf, lw: 1.3 }, 2);

@@ -1,7 +1,7 @@
 // 自動プレイBot：前の晩 → 朝（探して掘って開店）→ 書類 を、定年（または決めた朝数）までくり返す
 // 腕前（考える速さ、手がかりの使い方）を変えて、いろんなプレイヤーを再現する
 // Bot が見てよいのは、画面に出ている物だけ（刺した手触り、掘りあてた物と手がかり、雪の上の物）
-import { STAFF_TYPES, TOOLS, type ToolId } from '../src/balance';
+import { BAL, STAFF_TYPES, type StaffType, TOOLS, type ToolId } from '../src/balance';
 import { KINDS } from '../src/data/world';
 import {
   type Morning,
@@ -74,7 +74,9 @@ export function botNight(s: State, sk: Skill) {
   if (s.offer) {
     let best = 0;
     s.offer.forEach((o, i) => {
-      if (STAFF_TYPES[o.type].speed > STAFF_TYPES[s.offer![best].type].speed) best = i;
+      // 来る割合も見る（パートさんは 来たり来なかったり。M2.3）
+      const eff = (t: StaffType) => STAFF_TYPES[t].speed * (t === 'part' ? BAL.staff.partCome : 1);
+      if (eff(o.type) > eff(s.offer![best].type)) best = i;
     });
     hire(s, best);
   }

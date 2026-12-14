@@ -3,8 +3,8 @@
 // M1：前の晩にホームセンター（道具を買う）。M2：バックヤード（道具を持たせる）、履歴書、朝の社員、辞令（栄転）
 // 手応え（刺す音、ざくざく、雪しぶき、判子）は最初の版から入れる（docs/lessons.md）
 import { Sfx, type SongId } from './audio';
-import { BAL, MIN_PER_SEC, SHOP, STAFF_TYPES, STAMPERS, type Snow, TOOLS, type ToolId } from './balance';
-import { CHAINS, EXAM_TALK, FEEL_NAME, KINDS, LEAVING_TALK, type ObjKind, STAFF_PR, STAFF_TALK, TOWNS } from './data/world';
+import { BAL, MIN_PER_SEC, baitoUp, SHOP, STAFF_TYPES, STAMPERS, type Snow, type StaffType, TOOLS, type ToolId } from './balance';
+import { CHAINS, EXAM_TALK, FEEL_NAME, KINDS, LEAVING_TALK, type ObjKind, STAFF_PR, STAFF_TALK, THANKS_PART, THANKS_TALK, TOWNS } from './data/world';
 import {
   type GameEvent,
   type Notice,
@@ -52,7 +52,7 @@ import {
   text,
   wrap,
 } from './render/field';
-import { STAFF_LOOK, YUKIO_LOOK, drawMachine, drawToolIcon, isMachine, poleColor } from './render/gear';
+import { YUKIO_LOOK, drawMachine, lookOf, drawToolIcon, isMachine, poleColor } from './render/gear';
 import { INK, Pen } from './render/pen';
 import { clearSave, load, loadPref, save, savePref } from './save';
 
@@ -104,7 +104,8 @@ type Screen =
   | 'yard'
   | 'offer'
   | 'jirei'
-  | 'farewell';
+  | 'farewell'
+  | 'thanks';
 /** 場面を出す お知らせ（辞めると言われた・最後の出勤・卒業・スパイ） */
 const SCENE_KINDS: Notice['kind'][] = ['announce', 'bye', 'graduate', 'spy'];
 const MINCHO = '"Noto Serif JP", "Yu Mincho", "YuMincho", "Hiragino Mincho ProN", serif';
@@ -216,6 +217,7 @@ export class Game {
       offer: 'night',
       jirei: 'spring',
       farewell: 'night',
+      thanks: 'spring',
     };
     this.sfx.music(song[sc]);
   }
@@ -480,7 +482,7 @@ export class Game {
     const step = Math.min(46, (W - 200) / people.length);
     const xs = people.map((_, i) => 206 + i * step);
     people.forEach((p, i) => {
-      drawYukio(this.pen, xs[i], gy + 6, 1.15, { walk: 0, pose: 'stand', ph: 0, look: STAFF_LOOK[p.type] });
+      drawYukio(this.pen, xs[i], gy + 6, 1.15, { walk: 0, pose: 'stand', ph: 0, look: lookOf(p.type, p.name) });
       text(c, p.name, xs[i], gy + 20, 10, INK);
       text(c, `${yearsOf(s, p)}年目`, xs[i], gy + 33, 9, '#7a6a5a');
     });
@@ -529,7 +531,7 @@ export class Game {
     } else if (n.type) {
       const sc = 2.6;
       const bob = n.kind === 'graduate' ? Math.abs(Math.sin(this.time * 4)) * 4 : 0;
-      drawYukio(this.pen, W / 2, gy + 4 - bob, sc, { walk: 0, pose: 'stand', ph: 0, look: STAFF_LOOK[n.type] });
+      drawYukio(this.pen, W / 2, gy + 4 - bob, sc, { walk: 0, pose: 'stand', ph: 0, look: lookOf(n.type ?? 'veteran', n.who ?? '') });
       if (n.kind === 'bye' || n.kind === 'graduate') {
         // 花束
         this.pen.line(W / 2 + 26, gy - 40, W / 2 + 34, gy - 90, { stroke: '#3f7a4a', lw: 3 });
@@ -593,7 +595,8 @@ export class Game {
     this.fwIdx = 0;
     for (let i = 0; i < this.farewells.length; i++) this.queue.push('farewell');
     if (s.offer && s.phase !== 'retired') this.queue.push('offer');
-    this.queue.push(s.phase === 'retired' ? 'retired' : 'night');
+    // 定年の日は、いまの仲間みんなから 花束（M2.3：奥さん）
+    this.queue.push(...(s.phase === 'retired' ? (['thanks', 'retired'] as Screen[]) : (['night'] as Screen[])));
     this.go(this.queue.shift()!);
   }
 
@@ -646,6 +649,9 @@ export class Game {
         break;
       case 'retired':
         this.drawRetired();
+        break;
+      case 'thanks':
+        this.drawThanks();
         break;
       case 'shop':
         this.drawShop();
@@ -1024,7 +1030,7 @@ export class Game {
           name: `${st.name}（${yearsOf(s, st)}年目）${T.name}`,
           sub: st.leaving ? `${st.tool ? TOOLS[st.tool].name : '道具なし'} → ${role}・もうすぐ辞める` : `${st.tool ? TOOLS[st.tool].name : '道具なし'} → ${role}`,
           sub2: `速さ ×${speedOf(st).toFixed(1)}　${T.note}　${st.worked}朝`,
-          look: STAFF_LOOK[st.type],
+          look: lookOf(st.type, st.name),
         };
       }),
     ];
@@ -1048,9 +1054,9 @@ export class Game {
     // バイト（雪かきはしない。道具は持たない）
     for (const b of s.baito) {
       this.pen.rect(12, y, W - 24, 44, { fill: '#f7eef2', lw: 2 }, 10);
-      drawYukio(this.pen, 40, y + 40, 0.6, { walk: 0, pose: 'stand', ph: 0, look: STAFF_LOOK.baito });
+      drawYukio(this.pen, 40, y + 40, 0.6, { walk: 0, pose: 'stand', ph: 0, look: lookOf('baito', b.name) });
       text(c, `${b.name}（${yearsOf(s, b)}年目）バイト・${nenName(b)}`, 66, y + 14, 13, INK, 'left');
-      text(c, `雪かきはしない。いると売上 +${Math.round(BAL.baito.salesUp * 100)}%（2月は試験で休み）`, 66, y + 32, 10, '#7a6a5a', 'left');
+      text(c, `雪かきはしない。いると売上 +${Math.round(baitoUp(b.school) * 100)}%（2月は試験で休み）`, 66, y + 32, 10, '#7a6a5a', 'left');
       y += 50;
     }
     if (!s.staff.length) {
@@ -1141,15 +1147,15 @@ export class Game {
       c.beginPath();
       c.rect(25, y + 29, 61, Math.min(76, h - 40) - 1);
       c.clip();
-      drawYukio(this.pen, 56, y + 28 + Math.min(76, h - 40) + 22, 1.25, { walk: 0, pose: 'stand', ph: 0, look: STAFF_LOOK[st.type] });
+      drawYukio(this.pen, 56, y + 28 + Math.min(76, h - 40) + 22, 1.25, { walk: 0, pose: 'stand', ph: 0, look: lookOf(st.type, st.name) });
       c.restore();
       const lx = 100;
       ft(`氏名　${st.name}`, lx, y + 36, 15, '#1a1a1a', 'left', 700);
       const baito = st.type === 'baito';
-      ft(baito ? `アルバイト（${nenName(st)}）` : `社員（${T.name}）`, lx, y + 58, 12, baito ? '#a8476a' : '#33507a', 'left', 600);
+      ft(baito ? `アルバイト（${nenName(st)}）` : st.type === 'part' ? 'パート（朝の雪かきも OK）' : `社員（${T.name}）`, lx, y + 58, 12, baito ? '#a8476a' : '#33507a', 'left', 600);
       if (baito) {
         // バイトは雪かきをしない。売上が上がる
-        ft(`いると 売上 +${Math.round(BAL.baito.salesUp * 100)}%（雪かきは しない）`, lx, y + 78, 11, '#444');
+        ft(`いると 売上 +${Math.round(baitoUp(st.school) * 100)}%（雪かきは しない）`, lx, y + 78, 11, '#444');
       } else {
         // 速さ
         ft('速さ', lx, y + 78, 11, '#444');
@@ -1354,7 +1360,7 @@ export class Game {
     // 社員（M2。自分で動く）
     const ck = (cs / 48) * 0.88;
     m.crew.forEach((cr, i) => {
-      const look = STAFF_LOOK[cr.type];
+      const look = lookOf(cr.type, cr.name);
       // 掘るときは 雪夫と重ならないように 左右によける
       const side = cr.act === 'dig' ? (i % 2 ? -1 : 1) * cs * 0.42 : 0;
       const qx = x0 + cr.x * cs + side;
@@ -1452,6 +1458,16 @@ export class Game {
       drawPart(this.pen, 46, y + h / 2 + 26, 0.95, s.chain, 0);
       text(c, `パートの ${s.part}さん「手伝いに行こうか？」`, 84, y + h / 2 - 12, 14, INK, 'left');
       if (this.screenT > 1.6) text(c, '……来なかった。', 84, y + h / 2 + 14, 15, '#7a6a5a', 'left');
+      return;
+    }
+    // 雇ったパートさんは 来たり来なかったり（M2.3）。来なかった朝は 理由を出す
+    const absT0 = s.partHelp ? 4.5 : 0;
+    if (m.absent.length && this.screenT >= absT0 && this.screenT < absT0 + 5) {
+      const a = m.absent[0];
+      drawYukio(this.pen, 46, y + h / 2 + 30, 1.0, { walk: 0, pose: 'stand', ph: 0, look: lookOf('part', a.name) });
+      const who = m.absent.map((x) => `${x.name}さん`).join('と ');
+      text(c, `パートの ${who}は 今日は 来なかった`, 84, y + h / 2 - 12, 14, INK, 'left');
+      text(c, `（${m.absent.map((x) => x.why).join('、')}）`, 84, y + h / 2 + 14, 13, '#7a6a5a', 'left');
       return;
     }
     if (m.found && !m.opened) hint = ['店が見つかった！', '「入口」を長押しで掘って 開店'];
@@ -1666,42 +1682,10 @@ export class Game {
       const sw = (60 + (i % 3) * 30) * (1 - k);
       if (sw > 2) this.pen.ellipse(sx, gy + 4, sw, 10 * (1 - k) + 2, { fill: SNOW, lw: 2 }, 0, Math.PI, Math.PI * 2);
     }
-    // 店（雪がない）と 桜の木
+    // 桜の木（M2.3：奥さん「年々 少しずつ大きくなって、もう少し桜っぽく」）と 店（雪がない）
+    const grow = Math.min(1, (w.year ?? 0) / (BAL.career.endAge - BAL.career.startAge - 1));
+    drawSakura(this.pen, W - 110 - grow * 28, gy, 0.55 + grow * 0.7, bloom, t);
     drawStoreFront(this.pen, 26, gy, 150, s.chain, 0, true);
-    const tx = W - 110;
-    this.pen.poly([tx - 10, gy, tx - 6, gy - 120, tx + 6, gy - 120, tx + 12, gy], { fill: '#7a5a44', lw: 2.5 });
-    this.pen.line(tx, gy - 100, tx - 56, gy - 168, { stroke: '#7a5a44', lw: 6 });
-    this.pen.line(tx, gy - 110, tx + 50, gy - 176, { stroke: '#7a5a44', lw: 6 });
-    this.pen.line(tx, gy - 118, tx + 4, gy - 196, { stroke: '#7a5a44', lw: 6 });
-    const blobs = [
-      [-60, -170, 34], [-24, -196, 32], [14, -210, 34], [50, -184, 34], [78, -150, 26], [-84, -140, 26],
-      [-40, -140, 30], [20, -160, 34], [-6, -232, 24], [60, -216, 24], [-70, -200, 22], [40, -130, 24],
-    ];
-    blobs.forEach(([dx, dy, r], i) => {
-      const at = i / blobs.length;
-      const p = Math.max(0, Math.min(1, (bloom - at * 0.7) * 3));
-      if (p <= 0) return;
-      const pop = p < 1 ? 1 + Math.sin(p * Math.PI) * 0.15 : 1;
-      this.pen.circle(tx + dx, gy + dy, r * p * pop, { fill: i % 3 === 0 ? '#f6c1d0' : '#f9d6e0', lw: 2 });
-    });
-    // 散る花びら
-    if (bloom > 0.3) {
-      c.fillStyle = '#f4b6c8';
-      for (let i = 0; i < 36; i++) {
-        const h1 = Math.sin(i * 12.9898) * 43758.5453;
-        const h2 = Math.sin(i * 78.233) * 12345.678;
-        const sp = 18 + (i % 5) * 7;
-        const x = (((h1 - Math.floor(h1)) * W + t * sp * 0.6 + Math.sin(t * 1.5 + i) * 14) % (W + 20)) - 10;
-        const y = (((h2 - Math.floor(h2)) * H + t * sp) % H) * (0.4 + bloom * 0.6);
-        c.save();
-        c.translate(x, y);
-        c.rotate(t * 2 + i);
-        c.beginPath();
-        c.ellipse(0, 0, 4, 2.4, 0, 0, Math.PI * 2);
-        c.fill();
-        c.restore();
-      }
-    }
     // 雪夫（帽子はそのまま）と パートさん
     drawYukio(this.pen, W / 2 + 10, gy + 50, 1.6, { walk: 0, pose: 'stand', ph: 0 });
     drawPart(this.pen, W / 2 - 40, gy + 50, 1.5, s.chain, 0);
@@ -1719,6 +1703,7 @@ export class Game {
       c.globalAlpha = a;
       text(c, '今年も お疲れさまでした。', W / 2, 124, 22, '#fff', 'center', INK);
       text(c, `冬野店長、${(w.year ?? 0) + 1}年目の冬が 終わった`, W / 2, 158, 14, '#fff', 'center', 'rgba(30,40,60,0.7)');
+      text(c, (w.year ?? 0) === 0 ? '店の前の 桜は、まだ 小さい' : '店の前の 桜も、少し 大きくなった', W / 2, 184, 13, '#fff', 'center', 'rgba(30,40,60,0.6)');
       c.restore();
     }
     if (t > 2.6) this.button('1年の 振り返り', W / 2 - 100, H - 88, 200, 56, () => this.advanceQueue(), '#d9708a', 20);
@@ -1780,13 +1765,24 @@ export class Game {
       ['被評価者', `冬野　雪夫　店長（${(w.year ?? 0) + 1}年目）`],
       ['定年まで', `あと ${BAL.career.endAge - w.age - 1}年`],
       ['所　　属', `${CHAINS[w.chain ?? s.chain].name}　${TOWNS[w.town ?? s.town]}店　店長`],
-      ['評価期間', `12月〜2月（開店 ${BAL.career.weeks}回）`],
+      ['評価期間', '12月〜2月'],
       ['定刻開店', `${w.papers.none}回 ／ ${BAL.career.weeks}回`],
       ['始 末 書', `${sheets}枚（うち臨時休業 ${w.papers.kyugyo}回）`],
       ['遅延時間', w.late !== undefined ? `計 ${lateText(w.late)}` : '—'],
-      ['売上合計', yen(w.sales)],
       ['本部評価', `${Math.round(w.gyoseki)}点 ／ 100点`],
+      // M2.3：売上合計の欄は やめて（奥さん）、昇給の欄に
+      ['昇　　給', w.raise === undefined ? '—' : w.raise > 0 ? `1朝 ＋${w.raise.toLocaleString()}円（来期から）` : 'なし'],
     ];
+    // 本部長所見の行（明朝体で はかって折り返す。M2.3：奥さん「文字が被って見えなくなる」）
+    const remarkLines = rv.remark.flatMap((l) => wrap(c, l, tw - 30, 13, `500 13px ${M}`));
+    const rh = 30 + remarkLines.length * 21 + 8;
+    // 書類が画面に入りきらないときは、中身を少し縮める（日付・社印が 所見に重ならないように）
+    const need = 92 + rows.length * rowH + 62 + rh + 22 + 64;
+    const sc = Math.min(1, ph / need);
+    c.save();
+    c.translate(W / 2, py);
+    c.scale(sc, sc);
+    c.translate(-W / 2, -py);
     const top = y;
     hl(tx, y, tx + tw, 1.5);
     rows.forEach(([a, b]) => {
@@ -1818,11 +1814,6 @@ export class Game {
     hl(tx, y, tx + tw, 1);
     // 本部長所見
     c.fillStyle = '#f1efe9';
-    const remarkLines = rv.remark.flatMap((l) => {
-      c.font = `500 13px ${M}`;
-      return wrap(c, l, tw - 24, 13);
-    });
-    const rh = 30 + remarkLines.length * 21 + 8;
     c.fillRect(tx, y + 1, tw, 24);
     ft('本部長所見', tx + 12, y + 13, 12, '#1a1a1a', 'left', 600);
     hl(tx, y + 25, tx + tw, 1);
@@ -1833,7 +1824,7 @@ export class Game {
     vl(tx + tw, top, y);
     vl(tx + lc, top, y - rh);
     // 日付・会社・本部長・社印
-    const fy = Math.min(py + ph - 60, y + 22);
+    const fy = y + 22;
     ft(rv.date, tx + tw, fy, 12, '#1a1a1a', 'right');
     ft(rv.company, tx + tw - 52, fy + 22, 12, '#1a1a1a', 'right');
     ft('店舗運営本部長', tx + tw - 52, fy + 42, 12, '#1a1a1a', 'right');
@@ -1858,11 +1849,104 @@ export class Game {
       ft('之印', 0, 8, 11, '#c8322b', 'center', 700);
       c.restore();
     }
+    c.restore();
     const last = s.phase === 'retired';
     this.button(last || s.promo ? 'つぎへ' : 'つぎの冬へ', W / 2 - 100, H - 84, 200, 56, () => this.advanceQueue(), '#3f9a5a', 21);
     if (!last) text(c, `定年まで あと ${BAL.career.endAge - ageOf(s)}年`, W / 2, H - 100, 12, '#5a5244');
   }
 
+
+  // ---- 定年の日：いまの仲間みんなから 花束（M2.3：奥さん「20年目の冬の終わり、いま務めているスタッフのみんなから お花をもらう展開がほしい」）
+
+  private drawThanks() {
+    const s = this.s;
+    const c = this.ctx;
+    const H = this.H;
+    const t = this.screenT;
+    this.sky('#f4b8a0', '#fbe6d2');
+    const gy = H * 0.66;
+    c.fillStyle = '#a9cf7e';
+    c.fillRect(-20, gy, W + 40, H);
+    this.pen.line(-20, gy, W + 20, gy, { lw: 2.5 });
+    drawStoreFront(this.pen, W / 2 - 90, gy - 4, 180, s.chain, 0, true);
+    // 舞う 桜の花びら
+    c.fillStyle = '#f5b3c6';
+    for (let i = 0; i < 26; i++) {
+      const sp = 14 + (i % 5) * 6;
+      c.save();
+      c.translate(((h01(i * 5.3) * W + t * sp * 0.5 + Math.sin(t + i) * 14) % (W + 20)) - 10, (h01(i * 9.1) * H + t * sp) % gy);
+      c.rotate(t * 1.4 + i);
+      petalPath(c, 4.2);
+      c.fill();
+      c.restore();
+    }
+    // 並ぶ人：社員・バイト・パートの（天気の）おばちゃん
+    const people: { name: string; type: StaffType | null; say: string }[] = [
+      ...s.staff.map((p) => ({ name: p.name, type: p.type, say: THANKS_TALK[p.type] })),
+      ...s.baito.map((p) => ({ name: p.name, type: p.type as StaffType, say: THANKS_TALK.baito })),
+      { name: s.part, type: null, say: THANKS_PART },
+    ];
+    const n = people.length;
+    const step = Math.min(58, (W - 60) / n);
+    const xs = people.map((_, i) => W / 2 - ((n - 1) * step) / 2 + i * step);
+    // ひとりずつ 話す（最初の人は みんなを代表して「20年間 お疲れさまでした」。ひとりなら 自分の ひとことも）
+    const per = 2.6;
+    const talking = Math.floor(Math.max(0, t - 1.2) / per);
+    people.forEach((p, i) => {
+      const x = xs[i];
+      const y = gy + 30;
+      const hop = talking === i ? Math.abs(Math.sin(this.time * 5)) * 3 : 0;
+      if (p.type) drawYukio(this.pen, x, y - hop, 1.15, { walk: 0, pose: 'stand', ph: 0, look: lookOf(p.type, p.name) });
+      else drawPart(this.pen, x, y - hop, 1.1, s.chain, talking === i ? Math.abs(Math.sin(this.time * 9)) : 0);
+      // 手に 一輪ずつ
+      this.pen.line(x + 12, y - 22, x + 16, y - 44, { stroke: '#3f7a4a', lw: 2 });
+      this.pen.circle(x + 16, y - 47, 5, { fill: ['#e89ab0', '#f2b544', '#e8743b', '#ffffff', '#c8a0e0'][i % 5], lw: 1.2 });
+      text(c, p.name, x, y + 14, 10, INK);
+    });
+    // 冬野店長（前に立って、大きな花束を もらう）
+    const yy = gy + 178;
+    drawYukio(this.pen, W / 2, yy, 1.8, { walk: 0, pose: 'stand', ph: 0 });
+    const got = Math.min(1, Math.max(0, (t - 1.2 - n * per) / 0.6));
+    if (got > 0) {
+      const bx = W / 2 + 26;
+      const by = yy - 50;
+      c.save();
+      c.translate(bx, by);
+      c.scale(got, got);
+      this.pen.poly([-10, 4, 10, 4, 3, 34, -3, 34], { fill: '#f2ede4', lw: 1.6 });
+      const cols = ['#e8743b', '#f2b544', '#e89ab0', '#ffffff', '#c8a0e0', '#f7c6d4', '#e46a8a'];
+      for (let k = 0; k < 9; k++) {
+        const a = (k / 9) * Math.PI * 2;
+        this.pen.circle(Math.cos(a) * 11, -6 + Math.sin(a) * 9, 7, { fill: cols[k % cols.length], lw: 1.3 });
+      }
+      this.pen.circle(0, -6, 7, { fill: '#e46a8a', lw: 1.3 });
+      c.restore();
+    }
+    // 見出し
+    text(c, '定年の日', W / 2, 70, 30, '#fff', 'center', INK);
+    text(c, `${CHAINS[s.chain].name}　${TOWNS[s.town]}店`, W / 2, 108, 14, '#fff', 'center', 'rgba(90,60,40,0.6)');
+    // ことば
+    if (talking < n && t > 1.2) {
+      const lt = (t - 1.2) % per;
+      const p = people[talking];
+      const say = talking === 0 ? `店長、20年間\nお疲れさまでした！${n > 1 ? '' : `\n${p.say}`}` : p.say;
+      const lines = say.split('\n').flatMap((l) => wrap(c, l, W - 80, 17));
+      const bh = 24 + lines.length * 26;
+      const by = gy - 150 - bh;
+      c.save();
+      c.globalAlpha = Math.min(1, lt * 5, (per - lt) * 5);
+      this.pen.rect(24, by, W - 48, bh, { fill: CREAM, lw: 2.5 }, 14);
+      this.pen.poly([xs[talking] - 8, by + bh - 1, xs[talking] + 8, by + bh - 1, xs[talking], by + bh + 14], { fill: CREAM, lw: 2.5 });
+      c.fillStyle = CREAM;
+      c.fillRect(xs[talking] - 7, by + bh - 4, 14, 5);
+      lines.forEach((l, i) => text(c, l, W / 2, by + 24 + i * 26, 17, INK));
+      c.restore();
+    } else if (got >= 1) {
+      text(c, 'みんなから、花束を もらった。', W / 2, gy - 200, 19, '#fff', 'center', 'rgba(90,60,40,0.7)');
+    }
+    if (got >= 1) this.button('ありがとう', W / 2 - 100, H - 84, 200, 56, () => this.advanceQueue(), '#d9708a', 20);
+    else this.btns.push({ x: 0, y: 0, w: W, h: H, fn: () => (this.screenT = 1.2 + n * per) });
+  }
 
   // ---- 定年
 
@@ -1927,3 +2011,120 @@ function flake(pen: Pen, x: number, y: number, r: number) {
   }
 }
 
+/** 0〜1 の決まった乱数（桜の花の位置を 毎回同じにする） */
+const h01 = (n: number) => {
+  const v = Math.sin(n * 12.9898) * 43758.5453;
+  return v - Math.floor(v);
+};
+
+/** 桜の花びら（先が V字に切れこんだ形） */
+function petalPath(c: CanvasRenderingContext2D, r: number) {
+  c.beginPath();
+  c.moveTo(0, -r);
+  c.quadraticCurveTo(r * 1.1, -r * 0.4, r * 0.45, r * 0.9);
+  c.lineTo(0, r * 0.55);
+  c.lineTo(-r * 0.45, r * 0.9);
+  c.quadraticCurveTo(-r * 1.1, -r * 0.4, 0, -r);
+}
+
+/** 桜の花1つ（花びら5枚と 濃いピンクの まん中） */
+function sakuraFlower(c: CanvasRenderingContext2D, x: number, y: number, r: number, rot: number) {
+  c.save();
+  c.translate(x, y);
+  c.rotate(rot);
+  c.fillStyle = '#fff3f6';
+  c.strokeStyle = 'rgba(200,90,120,0.55)';
+  c.lineWidth = 0.8;
+  for (let k = 0; k < 5; k++) {
+    c.save();
+    c.rotate((k * Math.PI * 2) / 5);
+    c.translate(0, -r * 0.62);
+    petalPath(c, r * 0.6);
+    c.fill();
+    c.stroke();
+    c.restore();
+  }
+  c.fillStyle = '#e46a8a';
+  c.beginPath();
+  c.arc(0, 0, r * 0.22, 0, Math.PI * 2);
+  c.fill();
+  c.restore();
+}
+
+/**
+ * 桜の木（x：根もと、gy：地面、k：大きさ。年ごとに 0.55 → 1.3）。bloom：咲きぐあい（0〜1）、t：時間（花びらが散る）
+ *   幹と枝 → 花のかたまり（うすいピンク）→ 小さな花（花びら5枚）→ 散る花びら
+ */
+function drawSakura(pen: Pen, x: number, gy: number, k: number, bloom: number, t: number) {
+  const c = pen.ctx;
+  const bark = '#5e4234';
+  c.save();
+  c.translate(x, gy);
+  c.scale(k, k);
+  // 幹（根もとが太い）と 枝
+  pen.poly([-13, 0, -7, -70, -4, -118, 4, -118, 8, -70, 14, 0], { fill: bark, lw: 2.5 });
+  const branches: [number, number, number, number, number][] = [
+    [-2, -96, -62, -160, 7],
+    [2, -104, 56, -170, 7],
+    [0, -114, 6, -200, 6],
+    [-30, -128, -86, -142, 4],
+    [30, -138, 84, -150, 4],
+    [-40, -142, -40, -196, 3.5],
+    [34, -150, 36, -206, 3.5],
+  ];
+  for (const [x1, y1, x2, y2, lw] of branches) pen.line(x1, y1, x2, y2, { stroke: bark, lw });
+  // 花のかたまり
+  const blobs = [
+    [-62, -168, 36], [-24, -198, 34], [14, -212, 36], [52, -186, 36], [84, -152, 28], [-88, -142, 28],
+    [-40, -146, 30], [20, -162, 34], [-6, -236, 26], [58, -220, 26], [-72, -204, 24], [44, -134, 26],
+  ];
+  // 線は 木ぜんたいの まわりだけ（先に すこし大きい円を 墨で塗り、上から ピンクを重ねる）
+  const size = (i: number, r: number) => {
+    const p = Math.max(0, Math.min(1, (bloom - (i / blobs.length) * 0.7) * 3));
+    return r * p * (p > 0 && p < 1 ? 1 + Math.sin(p * Math.PI) * 0.15 : 1);
+  };
+  for (const pass of [0, 1]) {
+    blobs.forEach(([dx, dy, r], i) => {
+      const rr = size(i, r);
+      if (rr <= 0) return;
+      c.fillStyle = pass === 0 ? INK : i % 3 === 0 ? '#f7c6d4' : '#f9d5df';
+      c.beginPath();
+      c.arc(dx, dy, rr + (pass === 0 ? 2 : 0), 0, Math.PI * 2);
+      c.fill();
+    });
+  }
+  blobs.forEach(([dx, dy, r], i) => {
+    const p = Math.max(0, Math.min(1, (bloom - (i / blobs.length) * 0.7) * 3));
+    if (p <= 0) return;
+    // ふんわりした明るいところ
+    c.fillStyle = 'rgba(255,240,244,0.7)';
+    c.beginPath();
+    c.arc(dx - r * 0.25, dy - r * 0.3, r * 0.45 * p, 0, Math.PI * 2);
+    c.fill();
+    // 小さな花
+    const n = Math.round(r / 5);
+    for (let j = 0; j < n; j++) {
+      const a = h01(i * 31 + j * 7) * Math.PI * 2;
+      const d = Math.sqrt(h01(i * 17 + j * 13)) * r * 0.82 * p;
+      sakuraFlower(c, dx + Math.cos(a) * d, dy + Math.sin(a) * d, (4.2 + h01(i + j * 3) * 1.8) * p, a);
+    }
+  });
+  c.restore();
+  // 散る花びら（木が大きいほど 多い）
+  if (bloom > 0.3) {
+    const n = Math.round(16 + (30 * (k - 0.55)) / 0.7);
+    c.fillStyle = '#f5b3c6';
+    for (let i = 0; i < n; i++) {
+      const sp = 16 + (i % 5) * 7;
+      const fx = x - 140 * k + ((h01(i * 3.1) * 260 * k + t * sp * 0.5 + Math.sin(t * 1.3 + i) * 16) % (W + 40)) - 20;
+      const fy = gy - 240 * k + ((h01(i * 7.7) * 400 + t * sp) % (240 * k + 300));
+      c.save();
+      c.translate(fx, fy);
+      c.rotate(t * 1.6 + i);
+      c.scale(1, 0.6 + 0.4 * Math.sin(t * 3 + i));
+      petalPath(c, 4.2);
+      c.fill();
+      c.restore();
+    }
+  }
+}

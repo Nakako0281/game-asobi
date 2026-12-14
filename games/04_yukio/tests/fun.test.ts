@@ -306,7 +306,7 @@ describe('社員（M2）', () => {
     startMorning(s);
     expect(s.m!.crew.length).toBe(0);
     while (s.phase === 'morning') step(s, 1 / 10);
-    expect(s.last!.salesUp).toBeCloseTo(BAL.baito.salesUp, 6);
+    expect(s.last!.salesUp).toBeCloseTo(BAL.baito.salesUp.koko, 6);
     s.phase = 'night';
     s.week = 5; // 2月
     startMorning(s);
@@ -410,5 +410,70 @@ describe('M2.1（奥さんの感想 2026-12-13）', () => {
       hire(s, 0);
     }
     for (let k = 0; k < 30; k++) expect(newStaff(s).type).toBe('baito');
+  });
+});
+
+describe('M2.3（奥さんの感想 2026-12-14）', () => {
+  /** 冬の最後の朝が終わったところ（定刻に開けた回数 none） */
+  const endOfWinter = (seed: number, none: number) => {
+    const s = newState(seed);
+    s.year = 2;
+    s.week = BAL.career.weeks - 1;
+    s.winter.none = none;
+    s.winter.s1 = BAL.career.weeks - none;
+    s.phase = 'result';
+    s.last = { fired: false } as MorningResult;
+    return s;
+  };
+  it('昇給：冬の評価で 1朝のお給料が上がり、たまっていく（よい評価ほど多い）。クビで 別の会社に移ると半分', () => {
+    const a = endOfWinter(3, 6);
+    nextWeek(a);
+    expect(a.raise).toBe(BAL.pay.raise.S);
+    expect(a.lastWinter!.raise).toBe(BAL.pay.raise.S);
+    const b = endOfWinter(3, 2);
+    nextWeek(b);
+    expect(b.raise).toBeLessThan(a.raise);
+    expect(payOf(0, 0, a.raise).base).toBe(payOf(0, 0).base + a.raise);
+    a.raise = 4000;
+    a.phase = 'result';
+    a.last = { fired: true } as MorningResult;
+    nextWeek(a);
+    expect(a.raise).toBe(2000);
+  });
+  it('バイトの売上：高校生 6%、大学生 8%', () => {
+    const up = (school: 'koko' | 'daigaku') => {
+      const s = newState(9);
+      s.offer = [{ ...newStaff(s), type: 'baito', school, nen: 1 }];
+      hire(s, 0);
+      s.week = 0;
+      startMorning(s);
+      while (s.phase === 'morning') step(s, 1 / 10);
+      return s.last!.salesUp;
+    };
+    expect(up('koko')).toBeCloseTo(0.06, 6);
+    expect(up('daigaku')).toBeCloseTo(0.08, 6);
+  });
+  it('パートさんは 雪かきに 来たり来なかったり（来なかった朝は 理由がある）', () => {
+    const s = newState(21);
+    s.offer = [{ ...newStaff(s), type: 'part' }];
+    hire(s, 0);
+    let came = 0;
+    let absent = 0;
+    for (let i = 0; i < 60; i++) {
+      s.phase = 'night';
+      startMorning(s);
+      if (s.m!.crew.some((c) => c.type === 'part')) came++;
+      else {
+        absent++;
+        expect(s.m!.absent[0].why.length).toBeGreaterThan(0);
+      }
+    }
+    expect(came).toBeGreaterThan(15);
+    expect(absent).toBeGreaterThan(15);
+  });
+  it('履歴書に パートさんも まじる', () => {
+    const s = newState(56);
+    const types = Array.from({ length: 300 }, () => newStaff(s).type);
+    expect(types.filter((t) => t === 'part').length).toBeGreaterThan(10);
   });
 });

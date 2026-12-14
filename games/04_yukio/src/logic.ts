@@ -22,13 +22,14 @@ import {
   objCount,
   paperOf,
   payOf,
+  baitoUp,
   probeSecs,
   salesShare,
   walkSpeed,
 } from './balance';
-import { CHAINS, CHAT_ODDS, CHATTER, FORECAST, KINDS, LINES, QUIT_WHY, type Feel, type ObjKind, SURNAMES, TOWNS, dirName } from './data/world';
+import { CHAINS, CHAT_ODDS, CHATTER, FORECAST, KINDS, LINES, PART_ABSENT, QUIT_WHY, type Feel, type ObjKind, SURNAMES, TOWNS, dirName } from './data/world';
 
-export const SAVE_VERSION = 4; // M2.1：1冬6朝（日付）・アルバイト・辞める予告（2・3 のセーブは migrate で引きつぐ）
+export const SAVE_VERSION = 5; // M2.3：昇給・パートさん（M2.1：1冬6朝（日付）・アルバイト・辞める予告。2〜4 のセーブは migrate で引きつぐ）
 
 export interface Obj {
   kind: ObjKind;
@@ -130,6 +131,8 @@ export interface Winter {
   kubi?: number;
   /** 店の格（M2） */
   rank?: number;
+  /** この冬の評価で 上がった1朝のお給料（M2.3） */
+  raise?: number;
 }
 
 export interface Morning {
@@ -175,6 +178,8 @@ export interface Morning {
   /** 雪夫の道具（その朝の） */
   search: ToolId;
   digTool: ToolId;
+  /** 来なかったパートさん（M2.3）と その理由 */
+  absent: { name: string; why: string }[];
 }
 
 export interface MorningResult {
@@ -280,6 +285,8 @@ export interface State {
   dates: number[];
   baito: Staff[];
   partHelp: boolean;
+  /** M2.3：昇給でたまった 1朝のお給料の上乗せ（円） */
+  raise: number;
   /** あしたの雪と、パートさんの一言 */
   nextSnow: Snow;
   forecast: string;
@@ -338,6 +345,7 @@ export function newState(seed = 1): State {
     dates: [],
     baito: [],
     partHelp: false,
+    raise: 0,
     nextSnow: 'light',
     forecast: '',
     phase: 'night',
@@ -380,7 +388,7 @@ export const nenName = (st: Staff) => (st.school === 'daigaku' ? `大学${st.nen
 /** セーブから戻す（2 の版は 道具と社員なしで引きつぐ。ほかの版なら最初から） */
 export function migrate(raw: unknown): State | null {
   const o = raw as Partial<State> | null;
-  if (!o || (o.v !== SAVE_VERSION && o.v !== 2 && o.v !== 3)) return null;
+  if (!o || (o.v !== SAVE_VERSION && o.v !== 2 && o.v !== 3 && o.v !== 4)) return null;
   const s = newState(o.seed ?? 1);
   const v = o.v;
   Object.assign(s, o);
@@ -404,8 +412,10 @@ export function migrate(raw: unknown): State | null {
     }
     if (s.offer) s.offer = s.offer.filter((x) => (x.type as string) !== 'student').map((x) => ({ ...x, year: s.year }));
     if (s.offer && !s.offer.length) s.offer = null;
-    s.v = SAVE_VERSION;
   }
+  // M2.3：昇給は 0 から（newState の値のまま）
+  s.raise ??= 0;
+  s.v = SAVE_VERSION;
   s.events = [];
   // 朝の途中で閉じたら、その朝の前の晩からやり直す
   if (s.phase === 'morning') {
@@ -517,9 +527,15 @@ export function startMorning(s: State) {
     crewProbes: 0,
     search: s.gear.search,
     digTool: s.gear.dig,
+    absent: [],
   };
-  // 社員（バイトは雪かきをしない）
-  s.staff.forEach((st, i) => {
+  // 社員（バイトは雪かきをしない）。パートさんは 来たり来なかったり（M2.3）
+  const here = s.staff.filter((st) => {
+    if (st.type !== 'part' || rand(s) < BAL.staff.partCome) return true;
+    m.absent.push({ name: st.name, why: pickOf(s, PART_ABSENT) });
+    return false;
+  });
+  here.forEach((st, i) => {
     const role = st.tool && TOOLS[st.tool].slot === 'search' ? 'search' : 'dig';
     m.crew.push({
       sid: st.id,
@@ -762,7 +778,7 @@ function finish(s: State) {
   // 売上：いつもの日の売上 × 開いていた時間に来た客の割合
   // バイトがいると売上が上がる（2月は試験で来ない）
   const baitoHere = monthOf(s) === 2 ? 0 : s.baito.length;
-  const up = BAL.baito.salesUp * baitoHere;
+  const up = monthOf(s) === 2 ? 0 : s.baito.reduce((a, b) => a + baitoUp(b.school), 0);
   const full =
     Math.round((BAL.sales.base * (1 + BAL.rankSales * s.rank) * (1 + up) * BAL.sales.snow[m.snow] * (1 + (rand(s) * 2 - 1) * BAL.sales.spread)) / 10) *
     10;
@@ -780,7 +796,7 @@ function finish(s: State) {
   s.winterLate = (s.winterLate ?? 0) + late;
   // お給料（遅れても基本給は出る。早く見つけた分だけ手当）
   const early = late > 0 ? 0 : Math.max(0, BAL.clock.open - openAt);
-  const pay = payOf(s.rank, early);
+  const pay = payOf(s.rank, early, s.raise);
   s.money += pay.base + pay.bonus;
   s.streak = late > 0 ? 0 : s.streak + 1;
   for (const st of s.staff) if (m.crew.some((c) => c.sid === st.id)) st.worked++;
@@ -835,6 +851,11 @@ export function nextWeek(s: State) {
     moveTown(s);
     s.gyoseki = BAL.gyoseki.rehire;
     s.rank = Math.max(0, s.rank - 1);
+    // 別の会社なので、たまった昇給は 半分に（M2.3）
+    if (s.raise > 0) {
+      s.raise = Math.floor(s.raise / 2 / 100) * 100;
+      s.notices.push({ kind: 'info', text: `新しい会社なので、お給料の上乗せは 半分（1朝 ${s.raise.toLocaleString()}円）に なった` });
+    }
     s.streak = 0;
     // 社員は店に残る。長くいっしょに働いた人は ついてくることがある。道具は自腹なので全部持っていく
     for (const st of s.staff.slice()) {
@@ -894,6 +915,9 @@ export function nextWeek(s: State) {
       kubi: s.winterKubi ?? 0,
       rank: s.rank,
     };
+    // 昇給（M2.3）：冬の評価で 1朝のお給料が上がる
+    w.raise = BAL.pay.raise[gradeOf(w)];
+    s.raise += w.raise;
     s.lastWinter = w;
     s.winter = zeroPapers();
     s.winterSales = 0;

@@ -169,7 +169,7 @@ export function writeReview(w: Winter, part: string, pick: number): ReviewText {
   if ((w.kubi ?? 0) > 0) remark.unshift('前任店舗での事情は聞いている。当社においては、心機一転、励まれたい。');
   remark.push(NOTE[(pick >> 3) % NOTE.length].replace('{p}', part));
   return {
-    title: `第${year}期　店長業務評価書`,
+    title: `第${year}期　店長業務評価書（冬季）`,
     grade,
     remark,
     date: `${year}年目　3月31日`,

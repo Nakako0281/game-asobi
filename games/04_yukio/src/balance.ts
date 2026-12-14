@@ -35,7 +35,9 @@ export const BAL = {
   // お給料（M1。円）：1朝ごとに 基本給（base ＋ perRank × 店の格）＋ 早開け手当（6:00 より早く見つけた1分ごとに perEarlyMin）
   //   報酬は時間ではなく腕前で出す（docs/lessons.md）。遅れても基本給は出る（失うものはない）
   //   M2.1：1冬が 6朝になったので、1朝の額を 2倍にした（道具が揃う年は そのまま）
-  pay: { base: 12000, perRank: 4000, perEarlyMin: 300 },
+  //   M2.3：昇給（奥さん「昇給制度ほしい」）。冬の評価ごとに 1朝の基本給が raise[評価] ずつ上がる（たまっていく）
+  //     クビで 別の会社に移ると、たまった昇給は 半分になる
+  pay: { base: 12000, perRank: 4000, perEarlyMin: 300, raise: { S: 500, A: 400, B: 250, C: 150, D: 0 } as Record<'S' | 'A' | 'B' | 'C' | 'D', number> },
 
   // 社員（M2）
   //   max：最大の人数。来る：業績が arrive 以上で、時間内の朝が streak 回続き、前に人が来て（減って）から gap 朝たったら
@@ -58,12 +60,15 @@ export const BAL = {
     followAfter: 12,
     follow: 0.5,
     empty: 0.5,
+    // パートさん（M2.3：奥さん「パートさんは 雪かきに 来たり来なかったり」）が その朝に来る割合
+    partCome: 0.55,
   },
   // アルバイト（M2.1：奥さん「バイトは雪かきに参加せず、雇うと売上が少し上がる。高校生から大学生で、卒業したらいなくなる」）
   //   max：最大の人数。1人いると いつもの日の売上が salesUp 増える（2月は試験で来ないので増えない）
   //   履歴書の1枚が バイトの割合 share。春に学年が上がり、高校3年の次は toUni の割合で地元の大学へ（ほかは卒業していなくなる）。大学4年の次は卒業
   //   地元の子なので、店が変わる（栄転・クビ）と 前の店に残る
-  baito: { max: 2, salesUp: 0.06, share: 0.35, toUni: 0.5 },
+  //   M2.3：売上の増え方は 高校生 6%、大学生 8%（奥さん「差をつけてほしい」）
+  baito: { max: 2, salesUp: { koko: 0.06, daigaku: 0.08 }, share: 0.35, toUni: 0.5 },
   // 埋まっている物の数（店と軽トラのほか）＝ マスの数 × density（少なくとも min）
   objects: { density: 0.13, min: 3 },
 
@@ -185,7 +190,7 @@ export const SHOP: ToolId[] = ['scoop', 'take', 'dump', 'alumi', 'techo', 'carbo
 
 // ---------------------------------------------------------------- 社員（M2）
 
-export type StaffType = 'shinsotsu' | 'veteran' | 'plow' | 'jiichan' | 'nazo' | 'baito';
+export type StaffType = 'shinsotsu' | 'veteran' | 'plow' | 'jiichan' | 'nazo' | 'part' | 'baito';
 /**
  * 社員の種類。speed：速さ（歩く・刺す・掘る）、grow：1朝ごとに育つ分（maxSpeed まで）、quit：辞めやすさの倍率
  *   smart：探す係のとき、手がかり（扇形・旗）の中を刺す（でなければ あちこち）、weight：履歴書に来やすさ
@@ -199,6 +204,8 @@ export const STAFF_TYPES: Record<
   plow: { name: '元除雪車の運転手', speed: 0.9, grow: 0, maxSpeed: 0.9, quit: 0.8, smart: false, weight: 1.5, note: '重機を持つと速い' },
   jiichan: { name: '地元のおじいちゃん', speed: 0.7, grow: 0, maxSpeed: 0.7, quit: 0.6, smart: true, weight: 1.5, note: '証言の扇形が細くなる' },
   nazo: { name: '謎の新人', speed: 1.4, grow: 0, maxSpeed: 1.4, quit: 1.5, smart: true, weight: 0.7, note: '何でもできる' },
+  // パートさん（M2.3）：雪かきに 来たり来なかったり（BAL.staff.partCome）。来れば ベテランより速い
+  part: { name: 'パート', speed: 1.1, grow: 0, maxSpeed: 1.1, quit: 0.5, smart: false, weight: 1.5, note: '来れば ベテランより速い。来ない朝もある' },
   // アルバイト（M2.1）：雪かきはしない。いると売上が上がる。種類の重みは使わない（BAL.baito.share で選ぶ）
   baito: { name: 'アルバイト', speed: 0, grow: 0, maxSpeed: 0, quit: 0, smart: false, weight: 0, note: 'レジと品出し' },
 };
@@ -207,9 +214,14 @@ export const PLOW_HEAVY = 1.7;
 export const JIICHAN_FAN = 0.7;
 
 /** 1朝のお給料：基本給 ＋ 早開け手当（6:00 より early 分 早く見つけた） */
-export function payOf(rank: number, early: number): { base: number; bonus: number } {
+export function payOf(rank: number, early: number, raise = 0): { base: number; bonus: number } {
   const p = BAL.pay;
-  return { base: p.base + p.perRank * rank, bonus: Math.max(0, Math.floor(early)) * p.perEarlyMin };
+  return { base: p.base + p.perRank * rank + raise, bonus: Math.max(0, Math.floor(early)) * p.perEarlyMin };
+}
+
+/** バイト1人で 売上が増える割合（高校生・大学生） */
+export function baitoUp(school: 'koko' | 'daigaku' | undefined): number {
+  return BAL.baito.salesUp[school ?? 'koko'];
 }
 
 /** 雪原の広さから、埋まっている物の数（店と軽トラのほか） */

@@ -1,6 +1,6 @@
 // 道具と重機と社員の見た目（M1・M2）。アセットは使わず、すべてコードで描く
 import type { StaffType, ToolId } from '../balance';
-import { type Look, YUKIO_LOOK } from './field';
+import { type HatStyle, type Look, YUKIO_LOOK } from './field';
 import type { Pen } from './pen';
 
 /** 社員の服（種類ごと。遠くからでも見分けられる色） */
@@ -10,8 +10,49 @@ export const STAFF_LOOK: Record<StaffType, Look> = {
   plow: { hat: '#f2b544', coat: '#e09a2a', scarf: '#5a5a5a', face: 'helmet' },
   jiichan: { hat: '#7a3a2a', coat: '#6a6a78', scarf: '#a83a3a', face: 'beard' },
   nazo: { hat: '#22252b', coat: '#22252b', scarf: '#5a5f68', face: 'shades' },
+  part: { hat: '#e8a0b4', coat: '#9a5a8a', scarf: '#f2d24a', hatStyle: 'hood' },
   baito: { hat: '#4a7fc1', coat: '#e89ab0', scarf: '#ffffff' },
 };
+
+// ---- 一人ずつの見た目（M2.3：奥さん「スタッフの見た目に もう少しバリエーションがほしい。色違いとか帽子違い」）
+//   種類の服の色（遠くからの見分け）は だいたい残して、帽子の形・帽子とマフラーの色・服の濃さを 名前から決める
+
+const HAT_COLS = ['#d9534a', '#4a7fc1', '#5cb06a', '#f2b544', '#8a5ab0', '#e07a3a', '#3a3f47', '#c94a7a', '#2f8f8a', '#f2ede4'];
+const SCARF_COLS = ['#f2b544', '#f2ede4', '#d9534a', '#4a7fc1', '#5cb06a', '#e89ab0', '#8a5ab0', '#c8a26a'];
+const BAITO_COATS = ['#e89ab0', '#7ab8e0', '#f2c45a', '#9ad08a', '#c8a0e0', '#f29a6a'];
+const HAT_STYLES: Record<StaffType, HatStyle[]> = {
+  shinsotsu: ['pom', 'plain', 'earflap', 'pom'],
+  veteran: ['cap', 'band', 'plain'],
+  plow: ['pom'], // ヘルメット（face）なので 形は使わない
+  jiichan: ['cap', 'earflap', 'band'],
+  nazo: ['plain'],
+  part: ['hood', 'hood', 'pom', 'plain'],
+  baito: ['pom', 'plain', 'earflap', 'band'],
+};
+
+function hashOf(s: string): number {
+  let h = 2166136261;
+  for (const ch of s) h = Math.imul(h ^ ch.codePointAt(0)!, 16777619);
+  return h >>> 0;
+}
+
+function shade(hex: string, k: number): string {
+  const p = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+  const q = p.map((v) => Math.round(k >= 0 ? v + (255 - v) * k : v * (1 + k)));
+  return `#${q.map((v) => v.toString(16).padStart(2, '0')).join('')}`;
+}
+
+/** その人の見た目（種類と名前で決まる。同じ人は いつも同じ見た目） */
+export function lookOf(type: StaffType, name: string): Look {
+  const base = STAFF_LOOK[type];
+  if (type === 'nazo') return base; // 謎の新人は いつも 黒ずくめ
+  const h = hashOf(`${type}:${name}`);
+  const pick = <T>(a: T[], sh: number) => a[(h >>> sh) % a.length];
+  const styles = HAT_STYLES[type];
+  const coat = type === 'baito' ? pick(BAITO_COATS, 3) : shade(base.coat, [-0.18, 0, 0.16, 0.08][(h >>> 9) % 4]);
+  const hat = type === 'plow' ? pick(['#f2b544', '#e8e2d0', '#4a7fc1', '#e07a3a'], 5) : type === 'part' ? pick(['#e8a0b4', '#f2ede4', '#a8c8e8', '#f2d24a', '#c8e0a8'], 5) : pick(HAT_COLS, 5);
+  return { ...base, coat, hat, scarf: pick(SCARF_COLS, 13), hatStyle: pick(styles, 17) };
+}
 export { YUKIO_LOOK };
 
 /** ゾンデ棒の色（竹・アルミ・カーボン） */
