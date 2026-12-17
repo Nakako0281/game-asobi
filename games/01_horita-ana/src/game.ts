@@ -2,13 +2,14 @@
 // M3：1日 = 1回の挑戦。掘る（体力が尽きるまで）→ 引き上げられる → 縁側で強化 → 次の日
 // M4：地層を7つに。画面は地層ごとの縮尺で描く（vDepth）。ポチは強いほど速く動く。回覧板は日付と進み具合で選ぶ。
 //     縁側の札は「あした 約○m」。庭の稼ぎは夜に設備から飛んでくる。光る何かは地面に埋まっている
-import { BAL, CHAPTER_BOSSES, LAST_BOSS, FACILITY_IDS, type FacilityId, type UpgradeKind, UPGRADE_KINDS, bottleSecs, bottleTier, facilityDepth, stratumAt, facilityIncome, facilityTier, kakeraDepth, namedTier, pochiDps, pochiTier, stratumSpan, toolPower, toolTier } from './balance';
+import { BAL, CHAPTER_BOSSES, LAST_BOSS, FACILITY_IDS, type FacilityId, type UpgradeKind, UPGRADE_KINDS, bottleSecs, bottleTier, facilityDepth, stratumAt, facilityIncome, facilityTier, kakeraDepth, namedTier, pochiDps, pochiTier, stratumSpan, toolPower, toolTier, MOON_IDS, type MoonId, moonIncome } from './balance';
 import { Sfx } from './audio';
 import { POCHI_NAMES, RARITY_COLORS, RARITY_NAMES, STRATA, TOOL_NAMES } from './data/strata';
 import { POCHI_TIER_LINES, SATO, TIER_LINES, TOSHIKO, evoLine, evoName, kakeraName } from './data/lines';
 import { BOTTLE_NAMES, DAY, ENDING, SUMMER_LAST_DAY, UPGRADE_LABEL, dateOf } from './data/day';
 import { NEWS, newsCtx } from './data/news';
 import { FACILITY_INFO, HOUSE_LINES } from './data/garden';
+import { MOON_INFO, MOON_TOWN } from './data/moon';
 import { SIGNS, SIGN_AT } from './data/signs';
 import { clock, meters, num, smallMeters, yen } from './format';
 import {
@@ -44,9 +45,15 @@ import {
   isResting,
   keepGoing,
   newRound,
+  buildMoon,
+  canBuildMoon,
+  isMoonTown,
+  moonCostOf,
+  moonIncomeOf,
 } from './logic';
 import { C, drawBoss, drawBottle, drawHorita, drawMoonDog, drawPochi, drawSato, drawTool, drawToshiko, drawUsagi } from './render/chars';
 import { DEEP_SHORT, FACILITY_X, drawDeepFacility, drawGarden } from './render/garden';
+import { drawMoonTown } from './render/moon';
 import { INK, Pen, paperPattern } from './render/pen';
 import { clearSave, load, loadPref, save, savePref } from './save';
 
@@ -165,13 +172,15 @@ export class Game {
   private menu = false;
   private confirmReset = 0;
   private saveT = 0;
-  private cardFlash: Partial<Record<UpgradeKind | FacilityId | 'evo', number>> = {};
+  private cardFlash: Partial<Record<UpgradeKind | FacilityId | MoonId | 'evo', number>> = {};
   // 縁側の演出
   private shopPops: Popup[] = [];
   private uiParticles: Particle[] = [];
   private shopParticles: Particle[] = [];
   private gardenShake = 0;
   private buildBump: Partial<Record<FacilityId, number>> = {};
+  /** M6.1：建てた直後に はねる 月の設備 */
+  private moonBump: Partial<Record<MoonId, number>> = {};
   private lastRareCard = -99;
   private buyStreak = 0;
   private lastBuyT = -9;
@@ -182,7 +191,7 @@ export class Game {
   private lastMeter = 0;
   private flash = 0; // 道具が変わった瞬間の白い光
   private powerYesterday = 0;
-  private modal: null | 'zukan' | 'clear' | 'ending' = null;
+  private modal: null | 'zukan' | 'clear' | 'ending' | 'moontown' = null;
   /** M6：エンディングの場面（ENDING.scenes の番号）と、その場面が始まってからの時間 */
   private endScene = 0;
   private endT = 0;
@@ -478,7 +487,8 @@ export class Game {
       this.heroSay.life -= dt;
       if (this.heroSay.life <= 0) this.heroSay = null;
     }
-    for (const k of Object.keys(this.cardFlash) as (UpgradeKind | FacilityId | 'evo')[]) this.cardFlash[k] = Math.max(0, this.cardFlash[k]! - dt);
+    for (const k of Object.keys(this.cardFlash) as (UpgradeKind | FacilityId | MoonId | 'evo')[]) this.cardFlash[k] = Math.max(0, this.cardFlash[k]! - dt);
+    for (const k of Object.keys(this.moonBump) as MoonId[]) this.moonBump[k] = Math.max(0, this.moonBump[k]! - dt * 1.5);
     for (const k of Object.keys(this.buildBump) as FacilityId[]) this.buildBump[k] = Math.max(0, this.buildBump[k]! - dt * 1.5);
     for (const list of [this.uiParticles, this.shopParticles])
       for (const q of list) {
@@ -584,7 +594,7 @@ export class Game {
   /** 縁側でトシ子さんが言うこと。事実だけ（どれを買うかはプレイヤーが決める） */
   private lineFor(r: DayResult | null): string {
     if (!r) return '';
-    if (r.broke.includes(LAST_BOSS)) return pick(ENDING.again);
+    if (r.broke.includes(LAST_BOSS)) return pick(isMoonTown(this.s) ? [...ENDING.again, ...MOON_TOWN.after] : ENDING.again);
     if (r.bossK != null) {
       const b = STRATA[r.bossK].boss!;
       return DAY.bossFail.replace('{boss}', b.name).replace('{rest}', `${Math.max(1, Math.ceil((1 - r.bossFrac) * 100))}%`);
@@ -885,6 +895,24 @@ export class Game {
         this.endingPending = true;
         this.flash = 0.8;
         break;
+      case 'moonBuild': {
+        // M6.1：月の設備を建てた
+        const info = MOON_INFO[e.id];
+        this.sfx.build();
+        this.cardFlash[e.id] = 0.5;
+        this.moonBump[e.id] = 1;
+        this.shopLine = info.lines[Math.min(e.lv - 1, info.lines.length - 1)];
+        if (e.lv === 1) this.banners.unshift({ title: `${info.names[0]}が 建った！`, sub: `月に（${info.sub}）`, col: '#4f86c6' });
+        else this.banners.unshift({ title: `「${info.names[Math.min(e.lv, info.names.length) - 1]}」に なった！`, sub: '毎晩 お金が入る', col: '#4f86c6' });
+        break;
+      }
+      case 'moonTown':
+        // M6.1：月の設備が ぜんぶ いちばん上の段（月に町ができた）
+        this.sfx.win();
+        this.shake = 1;
+        this.shopLine = MOON_TOWN.line;
+        this.modal = 'moontown';
+        break;
       case 'moonAgain':
         // 続けていて、また月に着いた（M6.1）。エンディングは出さず、いつもどおり引き上げる
         this.flash = 0.4;
@@ -902,7 +930,7 @@ export class Game {
   private nextNews() {
     const s = this.s;
     const z = zukanCount(s.zukan);
-    const ctx = newsCtx({ day: s.day, broken: s.broken, best: s.best, pochiLv: s.pochiLv, found: s.found, garden: s.garden, zukan: z.found, zukanTotal: z.total, evo: s.evo });
+    const ctx = newsCtx({ day: s.day, broken: s.broken, best: s.best, pochiLv: s.pochiLv, found: s.found, garden: s.garden, zukan: z.found, zukanTotal: z.total, evo: s.evo, moon: s.moonLv });
     const ok = NEWS.filter((n) => n.when(ctx) && !this.recentNews.includes(n.text));
     const pool = ok.length ? ok : NEWS.filter((n) => n.when(ctx));
     // M5.1：まだ一度も流れていない記事は 4倍 選ばれやすい（岩盤を割って増えた記事が、すぐ読める。新しさ：Bunzeck & Düzel 2006）
@@ -962,6 +990,7 @@ export class Game {
       if (this.modal === 'zukan') this.drawZukanModal();
       if (this.modal === 'clear') this.drawClearCard();
       if (this.modal === 'ending') this.drawEnding();
+      if (this.modal === 'moontown') this.drawMoonTownCard();
       if (this.menu) this.drawMenu();
     }
     if (this.paper) {
@@ -1875,20 +1904,38 @@ export class Game {
         this.text(`${STRATA[lap.k].boss!.name}まで　はじめて ${lap.first.toFixed(0)}秒 → 今日 ${lap.now.toFixed(1)}秒`, 16, y + 7, 12, '#c0563a');
         y += 18;
       }
-      this.text(`稼ぎ +${yen(r.earned)}${r.garden > 0 ? `　庭 +${yen(r.garden)}` : ''}　出土品 ${r.items}${r.fresh ? `（新 ${r.fresh}）` : ''}`, 16, y + 7, 12, '#6a5444');
+      const resLine = `稼ぎ +${yen(r.earned)}${r.garden > 0 ? `　庭 +${yen(r.garden)}` : ''}${r.moon ? `　月 +${yen(r.moon)}` : ''}　出土品 ${r.items}${r.fresh ? `（新 ${r.fresh}）` : ''}`;
+      this.text(resLine, 16, y + 7, this.fitSize(resLine, 12, W - 32), '#6a5444');
       y += 20;
     }
 
     // ---- 穴の強化（今すぐ深く）
     const bottomH = 70;
     // 庭の設備：まだ大きくできる設備のうち深いほう（いま効くもの）と、次に眠っている1つだけを札にする。ほかは1行にまとめる（押しても効かない札を並べない）
-    const yard = this.yardCards();
-    const yardRows = Math.ceil(yard.length / 2);
-    const yardH = yard.length ? yardRows * 62 + (yardRows - 1) * 8 : 0;
-    // 堀田さんの進化（M4.1）：第1章のあとから
-    const evoOn = s.cleared || s.kakeraGot > 0 || s.evo > 0;
+    let yard = this.yardCards();
+    // M6.1：月に着いて 続けているときは「月の設備」の欄を出す（庭の設備は1段まで。入らなければ1行に）
+    const moonOn = isDone(s) && s.going;
+    const moonIds = moonOn ? MOON_IDS.filter((id) => s.moonLv[id] < BAL.moon.maxLv).sort((a, b) => moonCostOf(s, a) - moonCostOf(s, b)) : [];
+    let moonRows = Math.min(2, Math.ceil(moonIds.length / 2));
+    let yardShort = false;
+    if (moonOn && yard.length > 2) {
+      yard = yard.slice(0, 2);
+      yardShort = true;
+    }
+    // 堀田さんの進化（M4.1）：第1章のあとから。月のあと、かけらが もうなければ（これで 完成）出さない
+    const evoDone = s.kakera < BAL.evo.need && !Number.isFinite(kakeraDepth(s.kakeraGot));
+    const evoOn = (s.cleared || s.kakeraGot > 0 || s.evo > 0) && !(moonOn && evoDone);
     const evoH = evoOn ? 58 : 0;
-    const avail = H - bottomH - y - 18 - 18 - yardH - 16 - evoH;
+    const yardHOf = () => (yard.length ? Math.ceil(yard.length / 2) * 62 + (Math.ceil(yard.length / 2) - 1) * 8 : 0);
+    const moonHOf = () => (moonOn ? 18 + 70 + moonRows * 70 : 0);
+    const availOf = () => H - bottomH - y - 18 - 18 - yardHOf() - 16 - evoH - moonHOf();
+    // 入らなければ、先に庭の設備を1行にし、それでも入らなければ 月の札を1段にする（月のあとは 月の設備が主役）
+    if (moonOn && availOf() < 104 && yard.length) {
+      yard = [];
+      yardShort = true;
+    }
+    if (moonOn && availOf() < 104 && moonRows > 1) moonRows = 1;
+    const avail = availOf();
     const ch = Math.max(104, Math.min(132, avail));
     this.text('穴の強化', 16, y + 8, 12, '#8a6a4a');
     y += 18;
@@ -1901,11 +1948,27 @@ export class Game {
       y += evoH;
     }
 
+    // ---- 月の設備（M6.1。毎晩お金が入る。建てるほど 月の町が にぎやかになる）
+    if (moonOn) {
+      const inc = moonIncomeOf(s);
+      const head = `月の設備（毎晩 お金が入る）${inc > 0 ? `　毎晩 +${yen(inc)}` : ''}`;
+      this.text(head, 16, y + 8, this.fitSize(head, 12, W - 32), '#8a6a4a');
+      y += 18;
+      drawMoonTown(p, 16, y, W - 32, 62, { lv: s.moonLv, t: this.time, town: isMoonTown(s), bump: this.moonBump, maxLv: BAL.moon.maxLv });
+      y += 70;
+      const fw = (W - 32 - gap) / 2;
+      moonIds.slice(0, moonRows * 2).forEach((id, i) => this.drawMoonCard(id, 16 + (i % 2) * (fw + gap), y + Math.floor(i / 2) * 70, fw, 62));
+      y += moonRows * 70;
+    }
+
     // ---- 庭の設備（毎晩お金が入る）
     const others = FACILITY_IDS.filter((id) => s.garden[id] > 0 && !yard.includes(id));
     const otherInc = others.reduce((a, id) => a + facilityIncome(id, s.garden[id]), 0);
     const otherTxt = others.length ? `　ほか${others.length}つ 毎晩 +${yen(otherInc)}` : '';
-    if (!yard.length) this.text(`庭の設備：ぜんぶ いっぱい（毎晩 +${yen(gardenIncome(s))}）`, 16, y + 8, 12, '#8a6a4a');
+    if (!yard.length) {
+      const g = yardShort ? `庭の設備：毎晩 +${yen(gardenIncome(s))}` : `庭の設備：ぜんぶ いっぱい（毎晩 +${yen(gardenIncome(s))}）`;
+      if (gardenIncome(s) > 0 || !moonOn) this.text(g, 16, y + 8, 12, '#8a6a4a');
+    }
     else {
       this.text(`庭の設備（毎晩 お金が入る）${otherTxt}`, 16, y + 8, this.fitSize(`庭の設備（毎晩 お金が入る）${otherTxt}`, 12, W - 32), '#8a6a4a');
       y += 18;
@@ -2157,6 +2220,74 @@ export class Game {
     this.text(full ? 'これ以上 大きくならない' : `${lv > 0 ? '大きくする' : '建てる'} ${yen(cost)}`, bx + bw / 2, by + 10, 11, can ? INK : '#8a7a6a', 'center');
     c.restore();
     this.btns.push({ x, y, w, h, fn: () => this.tryBuild(id, x + w / 2, y + 20) });
+  }
+
+  /** M6.1：月の設備の札 */
+  private drawMoonCard(id: MoonId, x: number, y: number, w: number, h: number) {
+    const s = this.s;
+    const p = this.pen;
+    const c = this.ctx;
+    const info = MOON_INFO[id];
+    const lv = s.moonLv[id];
+    const max = BAL.moon.maxLv;
+    const flash = this.cardFlash[id] ?? 0;
+    const punch = flash > 0 ? Math.sin(Math.min(1, (0.5 - Math.min(0.5, flash)) / 0.5) * Math.PI) * 0.06 : 0;
+    c.save();
+    c.translate(x + w / 2, y + h / 2);
+    c.scale(1 + punch, 1 + punch);
+    c.translate(-(x + w / 2), -(y + h / 2));
+    p.rect(x + 2, y + 3, w, h, { fill: 'rgba(59,42,32,0.2)', stroke: 'none' }, 10);
+    p.rect(x, y, w, h, { fill: flash > 0.5 && Math.sin(this.time * 20) > 0 ? '#fff1c4' : lv > 0 ? '#eef3ff' : '#fffaf0', lw: 2.2 }, 10);
+    const nm = info.names[Math.min(lv, info.names.length - 1)];
+    this.text(nm, x + 10, y + 15, this.fitSize(nm, 13, w - 46), INK);
+    this.text(`${lv}/${max}`, x + w - 8, y + 15, 10, '#4f6fa6', 'right');
+    const now = moonIncome(id, lv);
+    const next = moonIncome(id, lv + 1);
+    const line = lv > 0 ? `毎晩 +${num(now)} → ${num(next)}` : `${info.sub}　毎晩 +${num(next)}`;
+    this.text(line, x + 10, y + 32, this.fitSize(line, 10.5, w - 18), '#4f6fa6');
+    const cost = moonCostOf(s, id);
+    const can = canBuildMoon(s, id);
+    const bx = x + 8;
+    const bw = w - 16;
+    const by = y + h - 22 - (can ? Math.abs(Math.sin(this.time * 6)) * 1.5 : 0);
+    p.rect(bx, by, bw, 18, { fill: can ? '#9cc0ef' : '#ece3d2', lw: 1.8 }, 7);
+    if (!can) {
+      const fr = Math.min(1, s.money / cost);
+      if (fr > 0.02) p.rect(bx, by, bw * fr, 18, { fill: '#d6e4f7', stroke: 'none' }, 7);
+      p.rect(bx, by, bw, 18, { lw: 1.8 }, 7);
+    }
+    const label = `${lv > 0 ? '大きくする' : '月に 建てる'} ${yen(cost)}`;
+    this.text(label, bx + bw / 2, by + 10, this.fitSize(label, 11, bw - 8), can ? INK : '#8a7a6a', 'center');
+    c.restore();
+    this.btns.push({ x, y, w, h, fn: () => this.tryBuildMoon(id, x + w / 2, y + 20) });
+  }
+
+  private tryBuildMoon(id: MoonId, x: number, y: number) {
+    const s = this.s;
+    const inc0 = moonIncome(id, s.moonLv[id]);
+    if (!buildMoon(s, id)) {
+      this.cardFlash[id] = 0.3;
+      this.sfx.blip();
+      return;
+    }
+    this.shopPop(`毎晩 +${num(moonIncome(id, s.moonLv[id]) - inc0)}`, x, y, '#4f6fa6');
+    this.burstAt(x, y, 22);
+    this.saveNow();
+  }
+
+  /** M6.1：月に 町が できた */
+  private drawMoonTownCard() {
+    const p = this.pen;
+    this.dim(() => (this.modal = null));
+    const y = this.H * 0.16;
+    p.rect(20, y, W - 40, 380, { fill: PAPER, lw: 3 }, 16);
+    this.text(MOON_TOWN.title, W / 2, y + 38, 24, INK, 'center');
+    drawMoonTown(p, 32, y + 64, W - 64, 130, { lv: this.s.moonLv, t: this.time, town: true, maxLv: BAL.moon.maxLv });
+    this.text(MOON_TOWN.sub, W / 2, y + 220, 13, '#6a5444', 'center');
+    const lines = this.wrap(MOON_TOWN.line, 13, W - 90);
+    lines.forEach((ln, i) => this.text(ln, W / 2, y + 252 + i * 20, 13, INK, 'center'));
+    this.text(`毎晩 +${yen(moonIncomeOf(this.s))}`, W / 2, y + 300, 14, '#4f6fa6', 'center');
+    this.button(W / 2 - 80, y + 320, 160, 44, 'とじる', () => (this.modal = null), AMBER, 17);
   }
 
   /** 札を押した（買えたら気持ちよく、買えなければ ぷるっと） */
