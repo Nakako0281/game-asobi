@@ -41,6 +41,9 @@ import {
   evoCostOf,
   evolve,
   isDone,
+  isResting,
+  keepGoing,
+  newRound,
 } from './logic';
 import { C, drawBoss, drawBottle, drawHorita, drawMoonDog, drawPochi, drawSato, drawTool, drawToshiko, drawUsagi } from './render/chars';
 import { DEEP_SHORT, FACILITY_X, drawDeepFacility, drawGarden } from './render/garden';
@@ -303,7 +306,11 @@ export class Game {
     press(this.s, false);
   }
 
+  /** セーブを消した・入れかえたあと、読みなおすまで（読みなおす途中で 前の状態を セーブしなおさないように） */
+  private leaving = false;
+
   private saveNow() {
+    if (this.leaving) return;
     this.s.savedAt = Date.now();
     save(this.s);
   }
@@ -317,7 +324,7 @@ export class Game {
       this.say('toshiko', DAY.morningFirst);
       this.heroSay = { text: DAY.heroFirst, life: 5 };
       this.banners.push({ title: `${dateOf(s.day)}`, sub: '体力が つきるまで 掘る', col: '#e8a93a' });
-    } else if (isDone(s)) {
+    } else if (isResting(s)) {
       this.afterLine = pick(ENDING.after);
     } else if (s.phase === 'rest') {
       this.shopLine = this.lineFor(s.last);
@@ -577,6 +584,7 @@ export class Game {
   /** 縁側でトシ子さんが言うこと。事実だけ（どれを買うかはプレイヤーが決める） */
   private lineFor(r: DayResult | null): string {
     if (!r) return '';
+    if (r.broke.includes(LAST_BOSS)) return pick(ENDING.again);
     if (r.bossK != null) {
       const b = STRATA[r.bossK].boss!;
       return DAY.bossFail.replace('{boss}', b.name).replace('{rest}', `${Math.max(1, Math.ceil((1 - r.bossFrac) * 100))}%`);
@@ -833,7 +841,7 @@ export class Game {
         this.lastHouse = houseStage(s);
         this.release();
         this.rope = ROPE_TIME;
-        if (isDone(s)) {
+        if (isResting(s)) {
           // 月に着いた：引き上げない。少し 立ちどまってから エンディング
           this.sfx.win();
           this.heroSay = { text: '……着いた', life: 2.4 };
@@ -841,8 +849,11 @@ export class Game {
           this.saveNow();
           break;
         }
-        this.sfx.lose();
-        this.heroSay = { text: pick(DAY.done), life: 2.2 };
+        // M6.1：続けていて また月に着いた日は、負けの音にしない（その日は 月で おしまい）
+        const moonDay = e.r.broke.includes(LAST_BOSS);
+        if (moonDay) this.sfx.win();
+        else this.sfx.lose();
+        this.heroSay = { text: pick(moonDay ? ENDING.againHero : DAY.done), life: 2.2 };
         this.say('toshiko', pick(DAY.rope), true);
         this.shopLine = !this.s.freeToolUsed ? DAY.freeTool : this.lineFor(e.r);
         this.card = null;
@@ -873,6 +884,11 @@ export class Game {
         // 月に着いた（M6）。その日は ここで おしまい。引き上げのかわりに エンディング
         this.endingPending = true;
         this.flash = 0.8;
+        break;
+      case 'moonAgain':
+        // 続けていて、また月に着いた（M6.1）。エンディングは出さず、いつもどおり引き上げる
+        this.flash = 0.4;
+        this.banners.unshift({ title: 'また 月に 着いた', sub: 'きょうは ここまで（月より先は ない）', col: '#4f86c6' });
         break;
     }
   }
@@ -1040,7 +1056,8 @@ export class Game {
     this.button(W / 2 - 110, by, 220, 58, this.hasSave ? 'つづきから' : 'はじめる', () => this.startPlay(), AMBER, 22);
     if (this.hasSave) {
       this.button(W / 2 - 100, by + 76, 200, 40, this.time < this.confirmReset ? 'もう一回押すと 消えます' : 'はじめから', () => this.reset(), '#e6dccb', 14);
-      const head = isDone(this.s) ? `${this.s.day}日目に 月に着いた` : `${dateOf(this.s.day)}（${this.s.day}日目）　最高 ${meters(this.s.best)}`;
+      const round = this.s.moons > 0 && !isDone(this.s) ? `${this.s.moons + 1}周目　` : '';
+      const head = isDone(this.s) ? `${this.s.goal?.day ?? this.s.day}日目に 月に着いた` : `${round}${dateOf(this.s.day)}（${this.s.day}日目）　最高 ${meters(this.s.best)}`;
       this.text(head, W / 2, by - 22, 14, '#fff8e8', 'center', 'rgba(40,24,14,0.6)');
     }
     this.text('音が出ます', W / 2, H - 24, 12, '#f4e6d0', 'center');
@@ -1051,6 +1068,7 @@ export class Game {
       this.confirmReset = this.time + 3;
       return;
     }
+    this.leaving = true;
     clearSave();
     location.reload();
   }
@@ -1311,7 +1329,7 @@ export class Game {
       c.restore();
     }
     const inSpace = s.depth >= BAL.strata[LAST_BOSS].top;
-    if (s.phase === 'rest' && isDone(s)) {
+    if (s.phase === 'rest' && isResting(s)) {
       // 月に着いた（M6）：引き上げない。立ったまま
       drawHorita(p, L.heroX, L.heroY, { tier: toolLook(toolTier(s.toolLv)), swing: 0, t: this.time, squash: 0, evo: s.evo, space: true });
     } else if (s.phase === 'rest') {
@@ -1752,7 +1770,7 @@ export class Game {
   // ---- 縁側（その日の結果と、強化）
   // 上半分は夕方の庭（育った家と設備がいつも見える）。下は「穴の強化」3枚と「庭の設備」
   private drawShop() {
-    if (isDone(this.s)) return this.drawEpilogue();
+    if (isResting(this.s)) return this.drawEpilogue();
     const s = this.s;
     const p = this.pen;
     const c = this.ctx;
@@ -1900,7 +1918,7 @@ export class Game {
     const z = zukanCount(s.zukan);
     this.button(16, by, 104, 48, `図鑑 ${z.found}/${z.total}`, () => ((this.zukanPage = 99), (this.modal = 'zukan')), '#e6dccb', 13);
     this.button(130, by, W - 146, 48, 'あしたも 掘る', () => this.nextDay(), AMBER, 20);
-    this.text(DAY.night, W / 2, by + 60, 10, '#8a7a6a', 'center');
+    this.text(isDone(this.s) ? DAY.nightMoon : DAY.night, W / 2, by + 60, 10, '#8a7a6a', 'center');
 
     // 買ったときの数字（札から飛び出す）
     for (const q of this.shopPops) {
@@ -2272,6 +2290,26 @@ export class Game {
     } else this.sfx.blip();
   }
 
+  /** 「このまま 続ける」（M6.1）：縁側にもどる。次の日から いつもどおり掘れる */
+  private goOn() {
+    if (!keepGoing(this.s)) return;
+    this.shopLine = ENDING.goOn;
+    this.afterLine = '';
+    this.sfx.tier();
+    this.saveNow();
+  }
+
+  /** 「はじめから（2周目）」（M6.1）：2回押すと、図鑑と月に着いた回数を のこして 1日目から */
+  private startRound() {
+    if (this.time > this.confirmReset) {
+      this.confirmReset = this.time + 3;
+      return;
+    }
+    this.leaving = true;
+    save(newRound(this.s));
+    location.reload();
+  }
+
   private closeEnding() {
     this.modal = null;
     this.afterLine = pick(ENDING.after);
@@ -2473,14 +2511,16 @@ export class Game {
   private recordRows(): [string, string][] {
     const s = this.s;
     const z = zukanCount(s.zukan);
-    const hrs = Math.floor(s.t / 3600);
-    const mins = Math.floor((s.t % 3600) / 60);
+    const g = s.goal ?? { day: s.day, t: s.t };
+    const hrs = Math.floor(g.t / 3600);
+    const mins = Math.floor((g.t % 3600) / 60);
     return [
-      ['かかった日数', `${s.day}日（${dateOf(s.day)}）`],
+      ['かかった日数', `${g.day}日（${dateOf(g.day)}）`],
       ['掘った深さ', meters(BAL.strata[LAST_BOSS].bottom)],
       ['掘っていた時間', hrs > 0 ? `${hrs}時間${mins}分` : `${mins}分`],
       ['図鑑', `${z.found} / ${z.total} 種類`],
       ['いまの堀田さん', evoName(s.evo)],
+      ...(s.moons > 1 ? [['月に 着いた回数', `${s.moons}回`] as [string, string]] : []),
     ];
   }
 
@@ -2547,20 +2587,28 @@ export class Game {
     let y = vh + 44;
     this.text('おしまい', W / 2, y, 34, INK, 'center');
     y += 34;
-    this.text(`${s.day}日目に、月に 着いた`, W / 2, y, 15, '#6a5444', 'center');
+    this.text(`${s.goal?.day ?? s.day}日目に、月に 着いた`, W / 2, y, 15, '#6a5444', 'center');
     y += 22;
     this.text('穴は もう 埋められない（月に つながっているので）', W / 2, y, 11, '#8a7a6a', 'center');
     y += 24;
+    // M6.1：図鑑が そろっていても いなくても、「続ける」か「はじめから（2周目）」かを選べる（ゴールは月のまま）
     const z = zukanCount(s.zukan);
     const bw = (W - 32 - 10) / 2;
-    this.button(16, y, bw, 48, 'もう一度 見る', () => this.openEnding(), AMBER, 16);
-    this.button(26 + bw, y, bw, 48, `図鑑 ${z.found}/${z.total}`, () => ((this.zukanPage = 99), (this.modal = 'zukan')), '#e6dccb', 14);
-    y += 58;
-    this.button(16, y, bw, 44, 'Xで 見せる', () => this.share(), '#e6dccb', 14);
+    const left = z.total - z.found;
+    this.button(16, y, bw, 58, '', () => this.goOn(), AMBER);
+    this.text('このまま 続ける', 16 + bw / 2, y + 22, 17, INK, 'center');
+    this.text(left > 0 ? `図鑑の のこり ${left}` : 'いつもの毎日に もどる', 16 + bw / 2, y + 43, 11, '#6a4a2a', 'center');
     const confirming = this.time < this.confirmReset;
-    this.button(26 + bw, y, bw, 44, confirming ? 'もう一回押すと 消えます' : 'はじめから', () => this.reset(), confirming ? '#f08a6a' : '#e6dccb', confirming ? 11 : 14);
+    this.button(26 + bw, y, bw, 58, '', () => this.startRound(), confirming ? '#f08a6a' : '#e6dccb');
+    this.text(confirming ? 'もう一回押すと' : 'はじめから', 26 + bw * 1.5, y + 22, confirming ? 14 : 17, INK, 'center');
+    this.text(confirming ? '1日目から（図鑑は のこる）' : '図鑑は のこる', 26 + bw * 1.5, y + 43, 11, '#6a5444', 'center');
+    y += 68;
+    const sw = (W - 32 - 16) / 3;
+    this.button(16, y, sw, 42, 'もう一度 見る', () => this.openEnding(), '#e6dccb', 13);
+    this.button(24 + sw, y, sw, 42, `図鑑 ${z.found}/${z.total}`, () => ((this.zukanPage = 99), (this.modal = 'zukan')), '#e6dccb', 13);
+    this.button(32 + sw * 2, y, sw, 42, 'Xで 見せる', () => this.share(), '#e6dccb', 13);
     y += 54;
-    this.text('「はじめから」は、押したときだけ（勝手には 消えません）', W / 2, y, 10, '#8a7a6a', 'center');
+    this.text('ゴールは 月のまま。どちらを選んでも、図鑑は のこります', W / 2, y, 10, '#8a7a6a', 'center');
     // 記録（画面に余白があるときだけ）
     const rows = this.recordRows();
     y += 22;
@@ -2614,7 +2662,8 @@ export class Game {
     const ch = DAY.chapters[Math.max(0, CHAPTER_BOSSES.indexOf(this.clearK))];
     // M6：月に着いたあとは、月の記録
     const what = isDone(s) ? ENDING.share : ch.share;
-    const text = `堀田さんは ${s.day}日かけて、${what}。理由は言わない。\n最高 ${meters(s.best)}・図鑑 ${z.found}/${z.total}\n#堀田さんちの穴${url}`;
+    const days = isDone(s) ? (s.goal?.day ?? s.day) : s.day;
+    const text = `堀田さんは ${days}日かけて、${what}。理由は言わない。\n最高 ${meters(s.best)}・図鑑 ${z.found}/${z.total}\n#堀田さんちの穴${url}`;
     const nav = navigator as Navigator & { share?: (d: { text: string }) => Promise<void> };
     if (nav.share) nav.share({ text }).catch(() => {});
     else window.open('https://x.com/intent/post?text=' + encodeURIComponent(text), '_blank');
@@ -2689,13 +2738,21 @@ export class Game {
     c.fillStyle = 'rgba(40,24,14,0.55)';
     c.fillRect(0, 0, W, this.H);
     this.btns.push({ x: 0, y: 0, w: W, h: this.H, fn: () => (this.menu = false) });
+    // M6.1：月に着いたあと 続けているときは、エンディングを もう一度 見られる
+    const moon = isDone(this.s) && this.s.going;
+    const ex = moon ? 58 : 0;
     const y = this.H * 0.25;
-    p.rect(40, y, W - 80, 250, { fill: PAPER, lw: 3 }, 16);
+    p.rect(40, y, W - 80, 250 + ex, { fill: PAPER, lw: 3 }, 16);
     this.text('メニュー', W / 2, y + 32, 20, INK, 'center');
     this.button(70, y + 58, W - 140, 46, this.sfx.muted ? '音を出す' : '音を消す', () => this.toggleMute(), '#e6dccb', 16);
+    if (moon)
+      this.button(70, y + 116, W - 140, 46, 'エンディングを 見る', () => {
+        this.menu = false;
+        this.openEnding();
+      }, '#e6dccb', 16);
     const confirming = this.time < this.confirmReset;
-    this.button(70, y + 116, W - 140, 46, confirming ? 'もう一回押すと 消えます' : 'はじめから', () => this.reset(), confirming ? '#f08a6a' : '#e6dccb', 16);
-    this.button(70, y + 180, W - 140, 46, 'とじる', () => (this.menu = false), AMBER, 16);
+    this.button(70, y + 116 + ex, W - 140, 46, confirming ? 'もう一回押すと 消えます' : 'はじめから', () => this.reset(), confirming ? '#f08a6a' : '#e6dccb', 16);
+    this.button(70, y + 180 + ex, W - 140, 46, 'とじる', () => (this.menu = false), AMBER, 16);
   }
 }
 

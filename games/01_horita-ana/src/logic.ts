@@ -98,7 +98,8 @@ export type GameEvent =
   | { t: 'discover'; id: FacilityId } // 大物を掘り当てた（はじめて）
   | { t: 'build'; id: FacilityId; lv: number }
   | { t: 'clear'; k: number } // 区切りの岩盤（CHAPTER_BOSSES）を はじめて割った
-  | { t: 'moon' } // さいごの岩盤（月の地面）を割った。エンディング。掘るのは おしまい（M6）
+  | { t: 'moon' } // さいごの岩盤（月の地面）を その周で はじめて割った。エンディング（M6）
+  | { t: 'moonAgain' } // 月に着いたあと 続けていて、また月に着いた。その日は ここまで（M6.1）
   | { t: 'kakera'; n: number; k: number } // 光るかけらを見つけた（n = 手もちの数、k = 地層）
   | { t: 'evo'; evo: number }; // 堀田さんが進化した
 
@@ -128,6 +129,9 @@ export interface State {
   evo: number; // 堀田さんの進化の回数（M4.1）
   kakera: number; // 手もちの光るかけら
   kakeraGot: number; // これまでに見つけた光るかけらの数（次は kakeraDepth(kakeraGot) にある）
+  going: boolean; // M6.1：月に着いたあと「このまま 続ける」を選んだ（いつもの1日にもどる）
+  moons: number; // M6.1：月に着いた回数（周ごとに1回。「はじめから」でも のこる）
+  goal: { day: number; t: number } | null; // M6.1：この周で月に着いた日と、そのときの掘っていた時間（続けても 記録は かわらない）
 
   // ---- その日だけのもの
   phase: Phase;
@@ -166,7 +170,7 @@ export interface State {
   events: GameEvent[];
 }
 
-export const SAVE_VERSION = 9;
+export const SAVE_VERSION = 10;
 
 export function newState(seed = 12345): State {
   const s: State = {
@@ -193,6 +197,9 @@ export function newState(seed = 12345): State {
     evo: 0,
     kakera: 0,
     kakeraGot: 0,
+    going: false,
+    moons: 0,
+    goal: null,
     phase: 'rest',
     phaseTimer: 0,
     depth: 0,
@@ -234,11 +241,12 @@ export function newState(seed = 12345): State {
 /** 古いセーブを今の形にする。M3（v4）はそのまま引き継ぐ。M1・M2 は図鑑だけ（遊び方が変わったので、強化は最初から）。読めなければ null */
 export function migrate(raw: Record<string, unknown>): State | null {
   if (raw.v === SAVE_VERSION) return raw as unknown as State;
-  if (raw.v === 8) return fromM51(raw as unknown as State);
-  if (raw.v === 7) return fromM51(fromM5(raw as unknown as State));
-  if (raw.v === 6) return fromM51(fromM5(fromM41(raw as unknown as State)));
-  if (raw.v === 5) return fromM51(fromM5(fromM41(fromM4(raw as unknown as State))));
-  if (raw.v === 4) return fromM51(fromM5(fromM41(fromM4(fromM3(raw as unknown as State)))));
+  if (raw.v === 9) return fromM6(raw as unknown as State);
+  if (raw.v === 8) return fromM6(fromM51(raw as unknown as State));
+  if (raw.v === 7) return fromM6(fromM51(fromM5(raw as unknown as State)));
+  if (raw.v === 6) return fromM6(fromM51(fromM5(fromM41(raw as unknown as State))));
+  if (raw.v === 5) return fromM6(fromM51(fromM5(fromM41(fromM4(raw as unknown as State)))));
+  if (raw.v === 4) return fromM6(fromM51(fromM5(fromM41(fromM4(fromM3(raw as unknown as State))))));
   let zukan: Record<string, number> | undefined;
   if (raw.v === 3) zukan = (raw.meta as { zukan?: Record<string, number> } | undefined)?.zukan;
   else if (raw.v === 2) zukan = raw.found as Record<string, number> | undefined;
@@ -489,9 +497,39 @@ function fromM51(s: State): State {
   return s;
 }
 
-/** 月に着いた（さいごの岩盤を割った）。掘るのは おしまい（M6） */
+/** M6（v9）→ M6.1：月に着いたあと 続けるかどうかは、まだ選んでいない。月に着いていれば1回と数える */
+function fromM6(s: State): State {
+  s.v = SAVE_VERSION;
+  s.going = false;
+  s.moons = isDone(s) ? 1 : 0;
+  s.goal = isDone(s) ? { day: s.day, t: s.t } : null;
+  return s;
+}
+
+/** 月に着いた（さいごの岩盤を割った）。この周の ゴール（M6） */
 export function isDone(s: State): boolean {
   return s.broken >= BOSS_COUNT;
+}
+
+/** 月に着いて、まだ「続ける」も「はじめから」も選んでいない（おしまいの画面）。この間は 掘れない（M6.1） */
+export function isResting(s: State): boolean {
+  return isDone(s) && !s.going;
+}
+
+/** 「このまま 続ける」：いつもの1日にもどる。ゴールは月のまま（M6.1） */
+export function keepGoing(s: State): boolean {
+  if (!isDone(s) || s.going) return false;
+  s.going = true;
+  return true;
+}
+
+/** 「はじめから（2周目）」：図鑑と 月に着いた回数は のこして、あとは最初から（M6.1。損失回避：集めた物は捨てさせない） */
+export function newRound(s: State): State {
+  const n = newState(s.seed);
+  n.zukan = { ...s.zukan };
+  n.moons = s.moons;
+  dirtySoil(n);
+  return n;
 }
 
 /** 出土品の底がある場所：まだ割っていない いちばん下の地層（M5.1。第1章はのぞく） */
@@ -533,11 +571,16 @@ function winBoss(s: State) {
   // 割ったら必ず「めずらしい」以上の出土品
   spawnItem(s, rollRarity(s, 1));
   if (k === LAST_BOSS) {
-    // さいごの岩盤（月の地面）：月に着いた。その日は ここで おしまい（エンディング）。次の日は来ない
-    s.broken = BOSS_COUNT;
+    // さいごの岩盤（月の地面）：月に着いた。その日は ここで おしまい（月より先はない）
     s.bossHp = 0;
     s.phase = 'dig';
-    emit(s, { t: 'moon' });
+    if (first) {
+      // その周で はじめて：エンディング。続けるか はじめからかを選ぶまで、次の日は来ない
+      s.broken = BOSS_COUNT;
+      s.moons++;
+      s.goal = { day: s.day, t: s.t };
+      emit(s, { t: 'moon' });
+    } else emit(s, { t: 'moonAgain' });
     endDay(s);
     return;
   }
@@ -647,7 +690,7 @@ function endDay(s: State) {
 
 /** 次の日をはじめる（縁側から穴へ）。穴は町内会が埋め戻したので、地表から */
 export function startDay(s: State): boolean {
-  if (s.phase !== 'rest' || isDone(s)) return false;
+  if (s.phase !== 'rest' || isResting(s)) return false;
   s.day++;
   s.phase = 'dig';
   s.phaseTimer = 0;

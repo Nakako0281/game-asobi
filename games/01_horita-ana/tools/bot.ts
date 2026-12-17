@@ -19,6 +19,8 @@ export type Purchase = UpgradeKind | FacilityId | 'evo';
 export const PAYBACK_NIGHTS = 4;
 
 export interface BotOptions {
+  /** M6.1：はじめから（2周目）のとき、のこっている図鑑 */
+  zukan?: Record<string, number>;
   /** 画面を押している時間の割合（0 = 完全放置、1 = ずっと長押し） */
   press: number;
   policy?: Policy;
@@ -156,6 +158,7 @@ export function runBot(o: BotOptions): BotReport {
   const policy = o.policy ?? 'smart';
   const maxDays = o.maxDays ?? 80;
   const s = newState(o.seed ?? 1);
+  if (o.zukan) s.zukan = { ...o.zukan };
   const rep: BotReport = { days: [], reachDay: [], breakDay: [], clearDay: null, clearT: null, breakT: [], bossSecs: [], evoDays: [], evoWait: [], pochiDay: null, foundDay: {}, final: s };
   let readySince: number | null = null;
   // Bot 自身の乱数（テストの結果が毎回同じになるように）
