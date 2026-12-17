@@ -25,7 +25,7 @@ export interface StratumInfo {
   color: string;
   dark: string;
   line: string;
-  decor: 'garden' | 'showa' | 'edo' | 'jomon' | 'dino' | 'lake' | 'town' | 'steam' | 'core' | 'ura' | 'sky';
+  decor: 'garden' | 'showa' | 'edo' | 'jomon' | 'dino' | 'lake' | 'town' | 'steam' | 'core' | 'ura' | 'sky' | 'space';
   boss: BossInfo | null;
   items: Item[];
 }
@@ -286,22 +286,56 @@ export const STRATA: StratumInfo[] = [
       { id: 'hotta_br', name: 'ホッタさんの写真', rarity: 3, note: 'ブラジルにも 庭に穴をほる人が いるらしい。真顔。' },
     ],
   },
+  // ---- M6：空（ブラジル上空100km まで）→ 宇宙（月まで）。さいごの岩盤は 月の地面
   {
     name: '空（ブラジル側）',
-    sub: '12,742km〜　地球を ぬけた。まだ 掘れる',
+    sub: '12,742km〜12,842km　ここから 空を 掘る',
     enter: 'お父さん、空よ。……空も 掘れるのね',
     color: '#8ec5e8',
     dark: '#6fa9d0',
     line: '#5a90b8',
     decor: 'sky',
-    boss: null,
+    boss: {
+      name: 'かみなり様（おへそを 見ている）',
+      hpLabel: 'ごきげん',
+      intro: 'お父さん、かみなり様よ。おへそ、しまって',
+      win: 'かみなり様、太鼓を 1つ くれたわ。いらないけど',
+    },
     items: [
       { id: 'hane', name: '鳥の羽', rarity: 0, note: '白い。どの鳥のかは わからない。' },
       { id: 'fusen', name: 'だれかの風船', rarity: 0, note: 'まだ ういている。ひもを 柱に むすんだ。' },
+      { id: 'hikokigumo', name: '飛行機雲のはし', rarity: 0, note: 'つまむと すこし のびた。' },
       { id: 'kumo', name: 'ちいさな雲', rarity: 1, note: 'さわると つめたい。図鑑に はさめなかった。' },
       { id: 'kinaishoku', name: '機内食のプリン', rarity: 1, note: 'スプーンつき。佐藤さんは 買わなかった。' },
       { id: 'tako', name: 'たこあげの たこ', rarity: 2, note: '糸の先は ブラジルの こどもに つながっていた。' },
+      { id: 'kaminari_pants', name: 'とら柄のパンツ', rarity: 2, note: '雲に ほしてあった。おばあちゃんが たたんで 返しに行った。' },
       { id: 'tsuki_ishi', name: '月の石（たぶん）', rarity: 3, note: '佐藤さんは「たぶん」の分だけ 安く買った。' },
+    ],
+  },
+  {
+    name: '宇宙',
+    sub: '12,842km〜　月まで 37万6千km',
+    enter: 'お父さん、まっくらね。……ヘルメット、かぶっていきなさい',
+    color: '#1f2a4a',
+    dark: '#161e38',
+    line: '#2c3a62',
+    decor: 'space',
+    boss: {
+      name: '月の地面',
+      hpLabel: 'のこり',
+      intro: 'お父さん、月よ。……ほんとに 着いちゃうのね',
+      win: 'お父さん、だれか いるわよ',
+    },
+    items: [
+      { id: 'neji', name: '人工衛星のネジ', rarity: 0, note: 'ネジが 1本 たりない 衛星が、どこかに ある。' },
+      { id: 'chiri', name: '宇宙のちり', rarity: 0, note: 'きらきらしている。ちりとりで あつめた。' },
+      { id: 'nagareboshi', name: 'ちいさな流れ星', rarity: 0, note: '願いごとを 3回 言うまえに、ポケットに 入れた。' },
+      { id: 'uchu_curry', name: '宇宙食のカレー', rarity: 0, note: 'チューブに 入っている。ごはんは ない。' },
+      { id: 'sentakumono', name: 'くつした（ういている）', rarity: 1, note: '片方だけ。もう片方は 地底湖の 長ぐつと いっしょかもしれない。' },
+      { id: 'uchu_kairan', name: '宇宙の回覧板', rarity: 1, note: '「月で もちつき大会が あります。どなたでも」と書いてある。' },
+      { id: 'maigo_eisei', name: 'まいごの人工衛星', rarity: 2, note: 'ずっと 何か 言っている。何語かは わからない。うなずいておいた。' },
+      { id: 'kine', name: 'きね', rarity: 2, note: '月のほうから 飛んできた。もちが ついている。' },
+      { id: 'chikyu_shashin', name: '地球の写真', rarity: 3, note: '青い。日本のところに 小さな 点がある。うちの穴だ。' },
     ],
   },
 ];
@@ -310,6 +344,6 @@ export const RARITY_NAMES = ['ふつう', 'めずらしい', 'レア', 'でん�
 export const RARITY_COLORS = ['#a89a86', '#5aa36b', '#4f86c6', '#d9a23a'] as const;
 
 /** 道具の名前（段階ごと） */
-export const TOOL_NAMES = ['素手', '移植ごて', 'スコップ', 'ツルハシ', '電動ドリル', '削岩機', '重機（手持ち）', 'よくわからない機械', 'シールドマシン（手持ち）', 'ロケット（下向き）', '金のスコップ', 'マントル用おたま', 'ドリル（地球用）', 'なにか（とがっている）'];
+export const TOOL_NAMES = ['素手', '移植ごて', 'スコップ', 'ツルハシ', '電動ドリル', '削岩機', '重機（手持ち）', 'よくわからない機械', 'シールドマシン（手持ち）', 'ロケット（下向き）', '金のスコップ', 'マントル用おたま', 'ドリル（地球用）', 'なにか（とがっている）', '雲かき', 'スコップ（宇宙用）'];
 /** ポチの呼び名（段階ごと） */
-export const POCHI_NAMES = ['ポチ', 'ポチ（本気）', 'ポチ（安全第一）', 'ポチ（伝説）', 'ポチ（神話）', 'ポチ（概念）', 'ポチ（地底でも人気）', 'ポチ（町内会長）', 'ポチ（温泉通）', 'ポチ（大家さんの犬）', 'ポチ（ブラジルでも ポチ）'];
+export const POCHI_NAMES = ['ポチ', 'ポチ（本気）', 'ポチ（安全第一）', 'ポチ（伝説）', 'ポチ（神話）', 'ポチ（概念）', 'ポチ（地底でも人気）', 'ポチ（町内会長）', 'ポチ（温泉通）', 'ポチ（大家さんの犬）', 'ポチ（ブラジルでも ポチ）', 'ポチ（雲の上）', 'ポチ（無重力）'];

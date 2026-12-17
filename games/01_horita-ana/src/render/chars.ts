@@ -25,7 +25,8 @@ export const C = {
 
 /** 堀田さん。(x, y) は足元。swing: 1=振りおろした瞬間 → 0=構え */
 /** 堀田さん。evo は進化の回数（M4.1）：はちまき → 作業着 → ヘルメット → ヘッドライト → 長ぐつ → 光る → 腕章。顔はいつも真顔 */
-export function drawHorita(p: Pen, x: number, y: number, o: { tier: number; swing: number; t: number; squash: number; evo?: number }) {
+/** space：宇宙のヘルメット（M6。金魚鉢みたいな まるいもの。本人は真顔のまま） */
+export function drawHorita(p: Pen, x: number, y: number, o: { tier: number; swing: number; t: number; squash: number; evo?: number; space?: boolean }) {
   const c = p.ctx;
   c.save();
   c.translate(x, y);
@@ -136,7 +137,23 @@ export function drawHorita(p: Pen, x: number, y: number, o: { tier: number; swin
     p.ellipse(0, hy - 13, 11, 8, { fill: C.hat, lw: 2.2 }, 0, Math.PI, Math.PI * 2);
     p.rect(-11, hy - 12, 22, 4, { fill: C.hatBand, lw: 1.5 });
   }
+  if (o.space) spaceBowl(p, 0, hy - 4, 24, o.t);
   c.restore();
+}
+
+/** 宇宙のヘルメット（金魚鉢）。中は見える。ふちは波形（金魚鉢なので）。光が ゆっくり すべる */
+export function spaceBowl(p: Pen, cx: number, cy: number, r: number, t: number) {
+  const c = p.ctx;
+  p.circle(cx, cy, r, { fill: 'rgba(200,235,255,0.22)', stroke: '#e8f6ff', lw: 2.4 });
+  c.save();
+  c.globalAlpha = 0.8;
+  const a = -2.3 + Math.sin(t * 0.7) * 0.15;
+  p.ellipse(cx, cy, r * 0.78, r * 0.78, { stroke: '#ffffff', lw: 2.6 }, 0, a, a + 0.7);
+  c.restore();
+  // ふち（首のところ）
+  const pts: number[] = [];
+  for (let i = 0; i <= 8; i++) pts.push(cx - r * 0.72 + (r * 1.44 * i) / 8, cy + r * 0.72 + (i % 2 ? 2.5 : -1));
+  p.poly(pts, { stroke: '#e8f6ff', lw: 3 }, false);
 }
 
 /** 道具の絵。(x, y) はにぎる位置、+x 方向が先端 */
@@ -145,7 +162,7 @@ export function drawTool(p: Pen, tier: number, x: number, y: number, s: number) 
   c.save();
   c.translate(x, y);
   c.scale(s, s);
-  switch (Math.min(tier, 13)) {
+  switch (Math.min(tier, 15)) {
     case 0: // 素手（軍手）
       p.circle(4, 0, 5.5, { fill: '#f4f1e8', lw: 2 });
       break;
@@ -221,6 +238,20 @@ export function drawTool(p: Pen, tier: number, x: number, y: number, s: number) 
       p.poly([14, -6, 54, 0, 14, 6], { fill: '#b89ae8' });
       p.line(20, -2, 44, 0, { stroke: '#ffffff', lw: 1.4 });
       break;
+    case 14: // 雲かき（雪かきの 雲用）：大きな 青いへら。先に 雲が のっている
+      p.rect(-6, -2.5, 34, 5, { fill: '#e8e2d6' }, 2);
+      p.poly([28, -14, 46, -12, 48, 12, 28, 14], { fill: '#7cb4d8' });
+      p.circle(44, -12, 6, { fill: '#ffffff', stroke: 'none' });
+      p.circle(50, -9, 5, { fill: '#ffffff', stroke: 'none' });
+      break;
+    case 15: // スコップ（宇宙用）：ふつうのスコップに、しま模様と アンテナ
+      p.rect(-6, -2.5, 34, 5, { fill: '#f4f4f4' }, 2);
+      p.line(4, -2.5, 4, 2.5, { stroke: C.red, lw: 2 });
+      p.line(14, -2.5, 14, 2.5, { stroke: C.red, lw: 2 });
+      p.poly([28, -9, 46, -8, 53, 0, 46, 8, 28, 9], { fill: '#d8dde2' });
+      p.line(22, -2, 20, -14, { lw: 1.4 });
+      p.dot(20, -15, 2.4, C.red);
+      break;
     case 10:
     default: // 金のスコップ（結局 スコップ）
       p.rect(-6, -2.5, 34, 5, { fill: '#e2b13c' }, 2);
@@ -235,7 +266,7 @@ export function drawTool(p: Pen, tier: number, x: number, y: number, s: number) 
  * ポチ。(x, y) は足元。左（堀田さん）を向いて掘る。
  * speed: 前足の速さ（1秒あたりの角度。強いほど速い：game.ts の pochiPace）/ over: 目で追える速さを越えたぶん（残像と、うしろの線）
  */
-export function drawPochi(p: Pen, x: number, y: number, o: { t: number; digging: boolean; tier: number; speed?: number; over?: number }) {
+export function drawPochi(p: Pen, x: number, y: number, o: { t: number; digging: boolean; tier: number; speed?: number; over?: number; space?: boolean }) {
   const c = p.ctx;
   c.save();
   c.translate(x, y);
@@ -288,6 +319,81 @@ export function drawPochi(p: Pen, x: number, y: number, o: { t: number; digging:
     p.rect(hx - 8, hy - 3, 6, 3.5, { fill: INK, lw: 1 }, 1); // サングラス
     p.rect(hx - 1, hy - 3, 6, 3.5, { fill: INK, lw: 1 }, 1);
   }
+  if (o.space) spaceBowl(p, hx - 1, hy - 1, 14, o.t);
+  c.restore();
+}
+
+/**
+ * 月の犬（M6：エンディング）。ポチと同じ形で、色は白っぽい灰色。耳が少し長い（月なので）。(x, y) は足元。左を向く
+ * wag：しっぽの ふり（仲良くなると速い）
+ */
+export function drawMoonDog(p: Pen, x: number, y: number, o: { t: number; wag: number; hop?: number }) {
+  const c = p.ctx;
+  c.save();
+  c.translate(x, y - (o.hop ?? 0));
+  const fur = '#e6e4ef';
+  const shade = '#c9c6d8';
+  const w = Math.sin(o.t * (6 + o.wag * 14)) * (0.3 + o.wag * 0.5);
+  c.save();
+  c.translate(13, -19);
+  c.rotate(w);
+  p.ellipse(4, -2, 6, 3.4, { fill: fur, lw: 2 });
+  c.restore();
+  p.rect(5, -7, 5, 7, { fill: fur, lw: 1.8 }, 2);
+  p.ellipse(2, -12, 14, 8, { fill: fur, lw: 2.2 });
+  p.ellipse(-2, -10, 5, 3, { fill: shade, stroke: 'none' });
+  p.rect(-12, -8, 5, 8, { fill: fur, lw: 1.8 }, 2);
+  p.rect(-6, -8, 5, 8, { fill: fur, lw: 1.8 }, 2);
+  const hx = -14;
+  const hy = -21;
+  // 長い耳（うさぎに 少し 似ている）
+  p.ellipse(hx - 4, hy - 13, 3, 9, { fill: fur, lw: 1.8 }, -0.25);
+  p.ellipse(hx + 4, hy - 13, 3, 9, { fill: fur, lw: 1.8 }, 0.25);
+  p.circle(hx, hy, 8.5, { fill: fur, lw: 2.2 });
+  p.ellipse(hx - 5, hy + 3, 5, 4, { fill: '#ffffff', lw: 1.6 });
+  p.dot(hx - 9, hy + 2, 1.6);
+  p.dot(hx - 2, hy - 1, 1.5);
+  // クレーターみたいな ぶち
+  p.circle(6, -14, 2.6, { fill: shade, stroke: 'none' });
+  p.circle(-2, -16, 1.8, { fill: shade, stroke: 'none' });
+  c.restore();
+}
+
+/** 月のうさぎ（M6：エンディング）。うすで もちを ついている。pound：きねの位置（0 上げた〜1 ついた）。真顔 */
+export function drawUsagi(p: Pen, x: number, y: number, o: { t: number; pound: number; look?: number }) {
+  const c = p.ctx;
+  c.save();
+  c.translate(x, y);
+  // うす
+  p.rect(-46, -26, 40, 26, { fill: '#a87a4a', lw: 2.4 }, 4);
+  p.ellipse(-26, -26, 20, 6, { fill: '#c9a070', lw: 2.2 });
+  p.ellipse(-26, -28, 13, 4, { fill: '#ffffff', lw: 1.6 });
+  // うさぎ
+  const look = o.look ?? 0;
+  p.ellipse(18, -18, 15, 17, { fill: '#ffffff', lw: 2.4 });
+  p.circle(31, -6, 5, { fill: '#ffffff', lw: 1.8 });
+  p.circle(14 - look * 3, -42, 12, { fill: '#ffffff', lw: 2.4 });
+  p.ellipse(8 - look * 3, -64, 3.6, 12, { fill: '#ffffff', lw: 2 }, -0.15);
+  p.ellipse(19 - look * 3, -65, 3.6, 12, { fill: '#ffffff', lw: 2 }, 0.2);
+  p.ellipse(8 - look * 3, -63, 1.6, 7, { fill: '#f4c0c8', stroke: 'none' }, -0.15);
+  p.ellipse(19 - look * 3, -64, 1.6, 7, { fill: '#f4c0c8', stroke: 'none' }, 0.2);
+  // 目（真顔。赤い点）と 口
+  p.dot(9 - look * 5, -43, 1.7, '#c0563a');
+  p.dot(17 - look * 5, -43, 1.7, '#c0563a');
+  p.line(11 - look * 5, -36, 15 - look * 5, -36, { lw: 1.4 });
+  // きね（腕で持つ）
+  const a = -1.9 + o.pound * 1.1;
+  const hx = 6;
+  const hy = -24;
+  const ex = hx + Math.cos(a) * 34;
+  const ey = hy + Math.sin(a) * 34;
+  p.line(hx, hy, ex, ey, { stroke: '#c08a55', lw: 4 });
+  c.save();
+  c.translate(ex, ey);
+  c.rotate(a + Math.PI / 2);
+  p.rect(-10, -6, 20, 12, { fill: '#c08a55', lw: 2 }, 3);
+  c.restore();
+  p.circle(hx, hy, 4, { fill: '#ffffff', lw: 1.8 });
   c.restore();
 }
 
@@ -474,6 +580,59 @@ export function drawBoss(p: Pen, k: number, cx: number, y: number, o: { hp: numb
     }
     p.circle(60, -14, 11, { fill: '#ffffff', lw: 2 });
     p.poly([56, -18, 64, -18, 66, -11, 60, -7, 54, -11], { fill: INK, stroke: 'none' });
+  } else if (k === 10) {
+    // かみなり様（おへそを 見ている）：雲に のって、太鼓を背おう。削るほど ごきげんが なおり、太鼓が 1つずつ 外れる
+    const bob = Math.sin(o.t * 1.4) * 3;
+    // 堀田さんの右どなりに すわっている（下半分は 雲の中）
+    c.save();
+    c.translate(76, -14);
+    // 太鼓の輪
+    const left = 8 - Math.floor(dmg * 6);
+    p.ellipse(-10, -30 + bob, 60, 46, { stroke: '#c08a55', lw: 4 }, 0, Math.PI * 1.05, Math.PI * 1.95);
+    for (let i = 0; i < left; i++) {
+      const a = Math.PI * 1.1 + (i / 7) * Math.PI * 0.8;
+      p.circle(-10 + Math.cos(a) * 60, -30 + bob + Math.sin(a) * 46, 9, { fill: '#e25b45', lw: 1.8 });
+      p.circle(-10 + Math.cos(a) * 60, -30 + bob + Math.sin(a) * 46, 3, { fill: '#f2c94c', stroke: 'none' });
+    }
+    // 体（とら柄のパンツ）
+    p.ellipse(-10, 8 + bob, 26, 22, { fill: '#7cc46a', lw: 2.4 });
+    p.rect(-30, 14 + bob, 40, 16, { fill: '#f2c94c', lw: 2 }, 4);
+    for (let i = 0; i < 4; i++) p.line(-24 + i * 10, 15 + bob, -20 + i * 10, 29 + bob, { stroke: INK, lw: 2 });
+    p.circle(-10, -22 + bob, 18, { fill: '#7cc46a', lw: 2.4 });
+    p.poly([-20, -38 + bob, -16, -50 + bob, -12, -38 + bob], { fill: '#f2c94c', lw: 1.6 });
+    p.poly([-8, -38 + bob, -4, -50 + bob, 0, -38 + bob], { fill: '#f2c94c', lw: 1.6 });
+    // 目は 下（堀田さんの おなか）を見ている。ごきげんが なおると にっこり
+    if (dmg < 0.8) {
+      p.dot(-16, -20 + bob, 2);
+      p.dot(-4, -20 + bob, 2);
+      p.line(-14, -12 + bob, -6, -12 + bob, { lw: 1.8 });
+    } else {
+      p.ellipse(-16, -21 + bob, 3, 2, { lw: 1.6 }, 0, Math.PI * 1.1, Math.PI * 1.9);
+      p.ellipse(-4, -21 + bob, 3, 2, { lw: 1.6 }, 0, Math.PI * 1.1, Math.PI * 1.9);
+      p.ellipse(-10, -13 + bob, 4, 2, { lw: 1.6 }, 0, 0, Math.PI);
+    }
+    // バチ
+    p.line(14, 0 + bob, 30, -16 + bob, { stroke: '#c08a55', lw: 4 });
+    // いなずま（ときどき）
+    if (Math.sin(o.t * 2.3) > 0.92) p.poly([50, -80, 38, -50, 52, -50, 40, -20], { stroke: '#f2c94c', lw: 3 }, false);
+    c.restore();
+    // 足もとの雲（岩盤のかわり）
+    for (let i = 0; i < 8; i++) p.circle(-126 + i * 36, 30 + (i % 2) * 6, 24, { fill: '#f4f6f8', stroke: '#c9d6e0', lw: 2 });
+    p.rect(-140, 28, 280, 26, { fill: '#f4f6f8', stroke: 'none' });
+  } else if (k === 11) {
+    // 月の地面：灰色で クレーターのある地面。ひびから 白い光（向こうが 月の表面）。上に もちが ひとつ
+    p.rect(-150, 4, 300, 50, { fill: '#c9c6bd', lw: 3 }, 6);
+    for (const [cx2, cy2, r2] of [[-90, 24, 14], [-30, 34, 9], [40, 22, 18], [104, 36, 10]] as const) {
+      p.ellipse(cx2, cy2, r2, r2 * 0.45, { fill: '#b3afa4', lw: 1.6 });
+      p.ellipse(cx2, cy2 - 1, r2 * 0.7, r2 * 0.25, { fill: '#a39f93', stroke: 'none' });
+    }
+    const n = Math.floor(dmg * 9);
+    for (let i = 0; i < n; i++) {
+      const x = -130 + ((i * 71) % 260);
+      p.poly([x, 54, x + 6, 40, x - 4, 26, x + 4, 8], { stroke: '#fffbe6', lw: 3 }, false);
+      p.poly([x, 54, x + 6, 40, x - 4, 26, x + 4, 8], { lw: 1 }, false);
+    }
+    p.ellipse(70, -4, 12, 7, { fill: '#ffffff', lw: 2 });
   } else {
     // 水道局の人と水道管
     p.rect(-110, 22, 220, 22, { fill: '#7f9fbf', lw: 2.6 }, 6);

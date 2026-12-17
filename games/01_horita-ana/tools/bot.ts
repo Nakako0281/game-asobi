@@ -1,7 +1,7 @@
 // 自動プレイBot。ゲーム本体と同じ logic.ts と balance.ts を動かして、体験のタイミングを測る
 // M3：1日ずつ「掘る（体力が尽きるまで）→ 縁側で買う → 次の日」をくり返す
 import { BAL, CHAPTER_BOSSES, FACILITY_IDS, type FacilityId, type UpgradeKind, UPGRADE_KINDS, bottleSecs, facilityIncome, pochiDps, stratumSpan, toolPower } from '../src/balance';
-import { type DayResult, type Forecast, type State, build, buy, canBuild, canBuy, collectShiny, costOf, evolve, digSpeed, drain, facilityCostOf, isUnlocked, newState, predictDay, press, startDay, step } from '../src/logic';
+import { type DayResult, type Forecast, type State, build, buy, canBuild, canBuy, collectShiny, costOf, evolve, digSpeed, drain, isDone, facilityCostOf, isUnlocked, newState, predictDay, press, startDay, step } from '../src/logic';
 
 /**
  * 縁側での買い方
@@ -215,6 +215,8 @@ export function runBot(o: BotOptions): BotReport {
     playT += SHOP_SECS;
     if (o.stopAtClear && rep.clearDay != null) break;
     if (o.stopAtBoss != null && rep.breakDay[o.stopAtBoss] != null) break;
+    // 月に着いたら おしまい（M6：次の日は来ない）
+    if (isDone(s)) break;
     startDay(s);
     drain(s);
   }

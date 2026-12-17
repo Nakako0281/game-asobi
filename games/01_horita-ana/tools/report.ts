@@ -2,7 +2,7 @@
 // M3：1日ずつの記録（ふつうのプレイヤー）と、プレイヤー層・買い方ごとのクリア時間
 // M4：縄文・恐竜・地底湖（4〜6枚目の岩盤）の数字と、買い方ごとの6枚目までの時間（M4.1：進化しない人も）
 import { NORMAL_PRESS, PLAYER_PRESS, type Policy, median, runBot } from './bot';
-import { M5_LAST, stats, stats4, stats5 } from './tune_core';
+import { M5_LAST, M6_LAST, stats, stats4, stats5, stats6 } from './tune_core';
 
 const f = (x: number | null | undefined, w = 5) => (x == null || !isFinite(x) ? '-'.padStart(w) : x.toFixed(0).padStart(w));
 const mmss = (x: number | null) => (x == null ? '  -  ' : `${Math.floor(x / 60)}:${String(Math.floor(x % 60)).padStart(2, '0')}`);
@@ -68,3 +68,22 @@ for (const [name, o] of [
 }
 const idle5 = median(seeds, (seed) => runBot({ press: 0, seed, stopAtBoss: M5_LAST, maxDays: 600 }).breakT[M5_LAST] ?? Infinity);
 console.log(`  ${'まったく押さない'.padEnd(10, '　')} ${mmss(idle5)}  (${(idle5 / total5).toFixed(2)}倍)`);
+
+console.log('\nM6：12枚目の岩盤（月の地面）まで（ふつうのプレイヤー、3人のまん中。10枚目のあとの日だけ）');
+const m6 = seeds.map((seed) => stats6(runBot({ press: NORMAL_PRESS, seed, stopAtBoss: M6_LAST, maxDays: 500 })));
+const keys6 = Object.keys(m6[0]) as (keyof (typeof m6)[0])[];
+console.log(Object.fromEntries(keys6.map((k) => [k, Number(median(m6, (x) => x[k]).toPrecision(4))])));
+const moon = median(seeds, (seed) => runBot({ press: NORMAL_PRESS, seed, stopAtBoss: M6_LAST, maxDays: 600 }).breakT[M6_LAST] ?? Infinity);
+console.log(`月に着くまで（はじめから） ${mmss(moon)}`);
+console.log('買い方ごとの月までの時間（ふつうの押し方）');
+for (const [name, o] of [
+  ['考えて買う', { policy: 'smart' as Policy }],
+  ['札の予想だけ見る', { policy: 'forecast' as Policy }],
+  ['いちばん安い物から', { policy: 'cheapest' as Policy }],
+  ['道具だけ', { policy: 'toolOnly' as Policy }],
+] as const) {
+  const t = median(seeds, (seed) => runBot({ press: NORMAL_PRESS, seed, stopAtBoss: M6_LAST, maxDays: 800, ...o }).breakT[M6_LAST] ?? Infinity);
+  console.log(`  ${name.padEnd(10, '　')} ${mmss(t)}  (${(t / moon).toFixed(2)}倍)`);
+}
+const idle6 = median(seeds, (seed) => runBot({ press: 0, seed, stopAtBoss: M6_LAST, maxDays: 800 }).breakT[M6_LAST] ?? Infinity);
+console.log(`  ${'まったく押さない'.padEnd(10, '　')} ${mmss(idle6)}  (${(idle6 / moon).toFixed(2)}倍)`);

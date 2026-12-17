@@ -1,5 +1,5 @@
 // M5 の回帰テスト：docs/01_research.md §3（M5）の目標を、自動プレイBotで確かめる
-// 7〜10枚目の岩盤（地底人の町・マントル温泉・地球の核・地球の裏側）、貫通（エンディング）、そのあとの空、M4.1 のセーブの引きつぎ
+// 7〜10枚目の岩盤（地底人の町・マントル温泉・地球の核・地球の裏側）、貫通（第3章のおわり）、そのあとの空、M4.1 のセーブの引きつぎ
 import { describe, expect, it } from 'vitest';
 import { BAL, CHAPTER_BOSSES, emptyGarden, kakeraDepth } from '../src/balance';
 import { DAY } from '../src/data/day';
@@ -58,7 +58,8 @@ describe('M5：地球の裏側まで', () => {
     expect(CHAPTER_BOSSES[CHAPTER_BOSSES.length - 1]).toBe(M5_LAST);
     expect(DAY.chapters.length).toBe(CHAPTER_BOSSES.length);
     expect(STRATA[M5_LAST].boss).not.toBeNull();
-    expect(STRATA[M5_LAST + 1].boss).toBeNull();
+    // M6：その先の空にも岩盤（かみなり様）があり、さいごは 月
+    expect(STRATA[M5_LAST + 1].boss).not.toBeNull();
     for (const r of runs) expect(r.breakDay[M5_LAST]).not.toBeUndefined();
   });
 
@@ -66,7 +67,7 @@ describe('M5：地球の裏側まで', () => {
     for (const r of runs) expect(r.breakDay[M5_LAST]! - r.reachDay[M5_LAST]! + 1).toBeLessThanOrEqual(2);
   });
 
-  it('貫通したあとも、空（ブラジル側）を掘りつづけられる（記録がのびる）', () => {
+  it('貫通したあとも、空（ブラジル側）を掘りつづけられる（記録がのびる。M6 から その先は 月まで）', () => {
     const r = runBot({ press: NORMAL_PRESS, seed: 1, maxDays: (runs[0].breakDay[M5_LAST] ?? 0) + 8 });
     const after = r.days.slice((runs[0].breakDay[M5_LAST] ?? 0) + 1);
     expect(after.length).toBeGreaterThanOrEqual(5);

@@ -13,6 +13,7 @@ import {
   type FacilityId,
   BOSS_COUNT,
   CHAPTER_BOSSES,
+  LAST_BOSS,
   type UpgradeKind,
   emptyGarden,
   facilityCost,
@@ -97,6 +98,7 @@ export type GameEvent =
   | { t: 'discover'; id: FacilityId } // 大物を掘り当てた（はじめて）
   | { t: 'build'; id: FacilityId; lv: number }
   | { t: 'clear'; k: number } // 区切りの岩盤（CHAPTER_BOSSES）を はじめて割った
+  | { t: 'moon' } // さいごの岩盤（月の地面）を割った。エンディング。掘るのは おしまい（M6）
   | { t: 'kakera'; n: number; k: number } // 光るかけらを見つけた（n = 手もちの数、k = 地層）
   | { t: 'evo'; evo: number }; // 堀田さんが進化した
 
@@ -164,7 +166,7 @@ export interface State {
   events: GameEvent[];
 }
 
-export const SAVE_VERSION = 8;
+export const SAVE_VERSION = 9;
 
 export function newState(seed = 12345): State {
   const s: State = {
@@ -232,10 +234,11 @@ export function newState(seed = 12345): State {
 /** 古いセーブを今の形にする。M3（v4）はそのまま引き継ぐ。M1・M2 は図鑑だけ（遊び方が変わったので、強化は最初から）。読めなければ null */
 export function migrate(raw: Record<string, unknown>): State | null {
   if (raw.v === SAVE_VERSION) return raw as unknown as State;
-  if (raw.v === 7) return fromM5(raw as unknown as State);
-  if (raw.v === 6) return fromM5(fromM41(raw as unknown as State));
-  if (raw.v === 5) return fromM5(fromM41(fromM4(raw as unknown as State)));
-  if (raw.v === 4) return fromM5(fromM41(fromM4(fromM3(raw as unknown as State))));
+  if (raw.v === 8) return fromM51(raw as unknown as State);
+  if (raw.v === 7) return fromM51(fromM5(raw as unknown as State));
+  if (raw.v === 6) return fromM51(fromM5(fromM41(raw as unknown as State)));
+  if (raw.v === 5) return fromM51(fromM5(fromM41(fromM4(raw as unknown as State))));
+  if (raw.v === 4) return fromM51(fromM5(fromM41(fromM4(fromM3(raw as unknown as State)))));
   let zukan: Record<string, number> | undefined;
   if (raw.v === 3) zukan = (raw.meta as { zukan?: Record<string, number> } | undefined)?.zukan;
   else if (raw.v === 2) zukan = raw.found as Record<string, number> | undefined;
@@ -459,6 +462,38 @@ function fromM5(s: State): State {
   return s;
 }
 
+/**
+ * M5.1（v8）→ M6。空に底（ブラジル上空100km の かみなり様）ができたので、それより上の最高記録は そこにそろえる（あしたは かみなり様から）。
+ * お金・強化・進化は そのまま（手放させない）。空のかけらの位置が変わったので、拾った印だけ 新しい位置にそろえる（持っている かけらは そのまま）
+ */
+function fromM51(s: State): State {
+  s.v = SAVE_VERSION;
+  s.garden = { ...emptyGarden(), ...s.garden };
+  const sky = BAL.strata[10];
+  if (s.best > sky.bottom) {
+    s.best = sky.bottom;
+    s.bestBossFrac = 0;
+  }
+  let got = 0;
+  while (kakeraDepth(got) <= s.best) got++;
+  s.kakeraGot = Math.min(s.kakeraGot, got);
+  if (s.phase !== 'rest' && s.depth > sky.top) {
+    // 空を掘っている途中のセーブは、その日をおしまいにして縁側から（地層の形が変わったため）
+    s.phase = 'rest';
+    s.stamina = 0;
+    s.depth = s.best;
+    s.stratum = 0;
+    s.nextItems = [];
+    s.events = [];
+  }
+  return s;
+}
+
+/** 月に着いた（さいごの岩盤を割った）。掘るのは おしまい（M6） */
+export function isDone(s: State): boolean {
+  return s.broken >= BOSS_COUNT;
+}
+
 /** 出土品の底がある場所：まだ割っていない いちばん下の地層（M5.1。第1章はのぞく） */
 function floorZone(s: State): boolean {
   return s.stratum >= BAL.items.floor.from && s.stratum >= s.broken;
@@ -497,6 +532,15 @@ function winBoss(s: State) {
   else if (s.passRecord[k] != null) s.todayLaps.push({ k, now: s.dayT, first: s.passRecord[k] });
   // 割ったら必ず「めずらしい」以上の出土品
   spawnItem(s, rollRarity(s, 1));
+  if (k === LAST_BOSS) {
+    // さいごの岩盤（月の地面）：月に着いた。その日は ここで おしまい（エンディング）。次の日は来ない
+    s.broken = BOSS_COUNT;
+    s.bossHp = 0;
+    s.phase = 'dig';
+    emit(s, { t: 'moon' });
+    endDay(s);
+    return;
+  }
   s.stratum++;
   s.phase = 'dig';
   s.bossHp = 0;
@@ -603,7 +647,7 @@ function endDay(s: State) {
 
 /** 次の日をはじめる（縁側から穴へ）。穴は町内会が埋め戻したので、地表から */
 export function startDay(s: State): boolean {
-  if (s.phase !== 'rest') return false;
+  if (s.phase !== 'rest' || isDone(s)) return false;
   s.day++;
   s.phase = 'dig';
   s.phaseTimer = 0;
@@ -911,12 +955,14 @@ export function predictDay(s: State, change?: UpgradeKind | 'evo', rate = habitR
     const part = Math.max(0, (st.bottom - d) / Math.max(1e-12, m)) * dt;
     stamina -= part;
     d = st.bottom;
-    if (k >= BOSS_COUNT || stamina <= 0) break;
+    if (stamina <= 0) break;
     const hp = bossHp(k);
     const need = hp / P;
     if (need >= stamina) return { depth: d, bossK: k, frac: Math.min(1, (stamina * P) / hp) };
     stamina -= need;
+    // さいごの岩盤（月）を割れる：そこで おしまい
+    if (k >= LAST_BOSS) return { depth: d, bossK: null, frac: 0 };
     k++;
   }
-  return { depth: d, bossK: isFinite(BAL.strata[k].bottom) && d >= BAL.strata[k].bottom ? k : null, frac: 0 };
+  return { depth: d, bossK: d >= BAL.strata[k].bottom ? k : null, frac: 0 };
 }

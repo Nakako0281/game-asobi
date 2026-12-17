@@ -29,9 +29,11 @@ export const FACILITY_X: Record<FacilityId, number> = {
   manju: 296,
   geo: 296,
   brazil: 296,
+  balloon: 296,
+  eisei: 296,
 };
 
-const DEEP: FacilityId[] = ['dino', 'water', 'inn', 'manju', 'geo', 'brazil'];
+const DEEP: FacilityId[] = ['dino', 'water', 'inn', 'manju', 'geo', 'brazil', 'balloon', 'eisei'];
 
 export function drawGarden(p: Pen, gy: number, o: GardenLook) {
   const c = p.ctx;
@@ -155,6 +157,8 @@ export const DEEP_SHORT: Partial<Record<FacilityId, string>> = {
   manju: 'まんじゅう工場',
   geo: '堀田電力',
   brazil: 'ブラジル支店',
+  balloon: '遊覧気球',
+  eisei: '衛星放送',
 };
 
 /**
@@ -244,6 +248,39 @@ export function drawDeepFacility(p: Pen, id: FacilityId, tr: number, t: number) 
       for (const a of [-2.6, -1.9, -1.2, -0.5]) p.line(26, -54, 26 + Math.cos(a) * 22, -54 + Math.sin(a) * 10 + 8, { stroke: '#5aa36b', lw: 4 });
       p.rect(-50, -h - 17, 94, 16, { fill: '#5aa36b', lw: 1.8 }, 2);
       textTiny(c, 'ブラジル支店', -3, -h - 9, '#fff8a0', 15);
+      break;
+    }
+    // 遊覧気球（M6）：しま模様の気球が ゆっくり上下する。段階で数が増える
+    case 'balloon': {
+      const cols = ['#e25b45', '#f2c94c', '#4f86c6'];
+      for (let i = 0; i <= Math.min(2, tr); i++) {
+        const x = -i * 34 + (i ? 10 : 0);
+        const y = -58 + Math.sin(t * 1.2 + i * 2) * 4 - i * 6;
+        const s = i ? 0.7 : 1;
+        p.ellipse(x, y, 22 * s, 26 * s, { fill: cols[i], lw: 2.2 });
+        p.line(x, y - 26 * s, x, y + 26 * s, { stroke: '#fff8e8', lw: 3 * s });
+        p.line(x - 12 * s, y + 20 * s, x - 6 * s, y + 38 * s, { lw: 1.4 });
+        p.line(x + 12 * s, y + 20 * s, x + 6 * s, y + 38 * s, { lw: 1.4 });
+        p.rect(x - 8 * s, y + 36 * s, 16 * s, 10 * s, { fill: '#c08a55', lw: 1.8 }, 2);
+      }
+      textTiny(c, '遊覧気球', 0, -4, INK, 15);
+      break;
+    }
+    // 衛星放送（M6）：パネルを広げた人工衛星と、パラボラ。段階でパネルが長くなる
+    case 'eisei': {
+      const y = -48 + Math.sin(t * 0.8) * 2;
+      const w = 22 + tr * 8;
+      p.rect(-w - 14, y - 7, w, 14, { fill: '#3f6fb0', lw: 2 }, 1);
+      p.rect(14, y - 7, w, 14, { fill: '#3f6fb0', lw: 2 }, 1);
+      for (let i = 1; i < 4; i++) {
+        p.line(-w - 14 + (w * i) / 4, y - 7, -w - 14 + (w * i) / 4, y + 7, { stroke: '#9fc4ee', lw: 1 });
+        p.line(14 + (w * i) / 4, y - 7, 14 + (w * i) / 4, y + 7, { stroke: '#9fc4ee', lw: 1 });
+      }
+      p.rect(-14, y - 14, 28, 28, { fill: '#e8c860', lw: 2.2 }, 3);
+      p.ellipse(0, y + 22, 12, 5, { fill: '#f4f4f4', lw: 1.8 });
+      p.line(0, y + 14, 0, y + 22, { lw: 1.6 });
+      p.circle(0, y, 4, { fill: '#d9534a', stroke: 'none' });
+      textTiny(c, 'BSほった', 0, -6, '#fff8e8', 13);
       break;
     }
   }

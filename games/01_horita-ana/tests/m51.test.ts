@@ -22,10 +22,11 @@ function gardenShare(policy: Policy, seed: number) {
 }
 
 describe('M5.1 Ⓐ：深い地層にも 庭の設備', () => {
-  it('恐竜の層から地球の裏側まで、地層ごとに1つ。地層に入って すぐ（地層の長さの15%まで）に見つかる', () => {
-    expect(DEEP.length).toBe(6);
+  // M6：空（遊覧気球）と宇宙（衛星放送）にも1つずつ
+  it('恐竜の層から宇宙まで、地層ごとに1つ。地層に入って すぐ（地層の長さの15%まで）に見つかる', () => {
+    expect(DEEP.length).toBe(8);
     const ks = DEEP.map((id) => stratumAt(facilityDepth(id)));
-    expect(ks).toEqual([4, 5, 6, 7, 8, 9]);
+    expect(ks).toEqual([4, 5, 6, 7, 8, 9, 10, 11]);
     for (const id of DEEP) {
       const st = BAL.strata[stratumAt(facilityDepth(id))];
       expect((facilityDepth(id) - st.top) / (st.bottom - st.top), id).toBeLessThanOrEqual(0.15);
@@ -102,7 +103,7 @@ describe('M5.1 Ⓒ：セリフ・回覧板・立て札', () => {
   it('岩盤を割るたびに、回覧板の記事が2本以上 増える（割った岩盤の「その後」）', () => {
     const base = { day: 40, best: 0, pochiLv: 0, found: [], garden: emptyGarden(), zukan: 0, zukanTotal: 90, evo: 0 };
     const count = (broken: number) => NEWS.filter((n) => n.when(newsCtx({ ...base, broken }))).length;
-    for (let b = 1; b <= 10; b++) expect(count(b) - count(b - 1), `broken ${b}`).toBeGreaterThanOrEqual(2);
+    for (let b = 1; b <= 12; b++) expect(count(b) - count(b - 1), `broken ${b}`).toBeGreaterThanOrEqual(2);
   });
 
   it('深い設備は、建てて大きくするほど 記事が進む（Lv1・10・20）', () => {
