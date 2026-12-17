@@ -1,12 +1,13 @@
 // M6 の回帰テスト：月まで（プレイテスト 2026-12-17「終わりがわかりづらくて 空を掘りつづけちゃう」「月をゴールに」）
 // 11枚目（空：かみなり様）と12枚目（宇宙：月の地面）の岩盤、月に着いたら おしまい、M5.1 のセーブの引きつぎ
+// M6.1：月のあと「このまま 続ける」「はじめから（2周目）」
 import { describe, expect, it } from 'vitest';
 import { BAL, BOSS_COUNT, LAST_BOSS, emptyGarden, kakeraDepth, kakeraStratum } from '../src/balance';
 import { ENDING } from '../src/data/day';
 import { KAKERA_NAMES } from '../src/data/lines';
 import { NEWS, newsCtx } from '../src/data/news';
 import { POCHI_NAMES, STRATA, TOOL_NAMES } from '../src/data/strata';
-import { SAVE_VERSION, type State, drain, isDone, migrate, newState, predictDay, startDay, step } from '../src/logic';
+import { SAVE_VERSION, type State, drain, isDone, isResting, keepGoing, migrate, newRound, newState, predictDay, press, startDay, step, zukanCount } from '../src/logic';
 import { NORMAL_PRESS, median, runBot } from '../tools/bot';
 import { M5_LAST, M6_LAST, TARGET4, TARGET5, stats6 } from '../tools/tune_core';
 
@@ -175,5 +176,109 @@ describe('M6：M5.1 のセーブを引きつぐ', () => {
     const s = migrate(JSON.parse(JSON.stringify(old)))!;
     expect(s.best).toBe(2000000);
     expect(s.kakeraGot).toBe(30);
+  });
+});
+
+describe('M6.1：月のあと、続ける か はじめから', () => {
+  const arrived = () => JSON.parse(JSON.stringify(runs[1].final)) as State;
+
+  /** 1日 押しっぱなしで掘って、出たできごとを返す */
+  const playDay = (s: State) => {
+    drain(s);
+    expect(startDay(s)).toBe(true);
+    press(s, true);
+    const ev: string[] = [];
+    for (let i = 0; i < 40000 && s.phase !== 'rest'; i++) {
+      step(s, 0.05);
+      for (const e of drain(s)) ev.push(e.t);
+    }
+    return ev;
+  };
+
+  it('月に着いたら、選ぶまでは掘れない。図鑑が そろっていなくても「続ける」を選べる', () => {
+    const s = arrived();
+    expect(isResting(s)).toBe(true);
+    expect(s.moons).toBe(1);
+    expect(s.goal?.day).toBe(s.day);
+    // 図鑑を1つ 消しても（そろっていなくても）続けられる
+    delete s.zukan[Object.keys(s.zukan)[0]];
+    expect(zukanCount(s.zukan).found).toBeLessThan(zukanCount(s.zukan).total);
+    expect(keepGoing(s)).toBe(true);
+    expect(keepGoing(s)).toBe(false);
+    expect(isResting(s)).toBe(false);
+  });
+
+  it('続けると いつもの1日：また月に着いたら もう一度割って その日は おしまい。エンディング（moon）は もう出ない', () => {
+    const s = arrived();
+    const goal = { ...s.goal! };
+    keepGoing(s);
+    let again = 0;
+    let items = 0;
+    for (let d = 0; d < 4; d++) {
+      const ev = playDay(s);
+      expect(ev).not.toContain('moon');
+      if (ev.includes('moonAgain')) {
+        again++;
+        expect(s.last!.broke).toContain(LAST_BOSS);
+        // 割った時間が「はじめて → 今日」で出る
+        expect(s.last!.laps.some((l) => l.k === LAST_BOSS)).toBe(true);
+      }
+      items += s.last!.items;
+      expect(s.depth).toBeLessThanOrEqual(BAL.strata[LAST_BOSS].bottom);
+      expect(s.best).toBe(BAL.strata[LAST_BOSS].bottom);
+    }
+    expect(again).toBeGreaterThanOrEqual(1);
+    expect(items).toBeGreaterThan(0);
+    expect(s.moons).toBe(1);
+    expect(s.goal).toEqual(goal);
+    expect(isDone(s)).toBe(true);
+  });
+
+  it('はじめから（2周目）：図鑑と 月に着いた回数は のこり、あとは1日目から。月に着くと また エンディング', () => {
+    const s = arrived();
+    const z = zukanCount(s.zukan).found;
+    const n = newRound(s);
+    expect(n.day).toBe(1);
+    expect(n.best).toBe(0);
+    expect(n.broken).toBe(0);
+    expect(n.toolLv).toBe(1);
+    expect(n.evo).toBe(0);
+    expect(n.going).toBe(false);
+    expect(n.goal).toBeNull();
+    expect(n.moons).toBe(1);
+    expect(zukanCount(n.zukan).found).toBe(z);
+    expect(isDone(n)).toBe(false);
+    expect(n.phase).toBe('dig');
+  });
+
+  it('M6（v9）のセーブ：月に着いていれば 1回と数え、おしまいの画面から（まだ 選んでいない）', () => {
+    const old = JSON.parse(JSON.stringify(runs[2].final)) as Record<string, unknown>;
+    delete old.going;
+    delete old.moons;
+    delete old.goal;
+    old.v = 9;
+    const s = migrate(old)!;
+    expect(s.v).toBe(SAVE_VERSION);
+    expect(s.moons).toBe(1);
+    expect(s.going).toBe(false);
+    expect(s.goal?.day).toBe(s.day);
+    expect(isResting(s)).toBe(true);
+    const young = newState(3) as unknown as Record<string, unknown>;
+    delete young.going;
+    delete young.moons;
+    delete young.goal;
+    young.v = 9;
+    const y = migrate(young)!;
+    expect(y.moons).toBe(0);
+    expect(y.goal).toBeNull();
+  });
+});
+
+describe('M6.1：2周目の速さ', () => {
+  it('図鑑を のこして はじめからにすると速くなるが、半分より速くはならない（2周目も 遊べる長さ）', () => {
+    const t1 = median(runs, (r) => r.breakT[LAST_BOSS] ?? Infinity);
+    const t2 = median(seeds, (seed) => runBot({ press: NORMAL_PRESS, seed: seed + 10, stopAtBoss: LAST_BOSS, maxDays: 500, zukan: runs[seed - 1].final.zukan }).breakT[LAST_BOSS] ?? Infinity);
+    expect(t2 / t1).toBeLessThan(0.95);
+    expect(t2 / t1).toBeGreaterThan(0.5);
   });
 });
