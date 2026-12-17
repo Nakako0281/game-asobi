@@ -1984,9 +1984,11 @@ export class Game {
     const tx = x + 18 + need * 20 + 6;
     const bw = 124;
     const maxT = x + w - bw - 12 - tx;
-    const title = `進化：${evoName(s.evo + 1)}`;
+    // M6.1：月まで掘ると、光るかけらは もう埋まっていない（そろわないまま「つぎ ∞km」と出ていた）
+    const noMore = !ready && !Number.isFinite(kakeraDepth(s.kakeraGot));
+    const title = noMore ? `いまの堀田さん：${evoName(s.evo)}` : `進化：${evoName(s.evo + 1)}`;
     this.text(title, tx, y + 16, this.fitSize(title, 12.5, maxT), INK);
-    let sub = `光るかけら ${Math.min(s.kakera, need)}/${need}　掘る力 ×${BAL.evo.mult}`;
+    let sub = noMore ? '光るかけらは、もう 埋まっていない' : `光るかけら ${Math.min(s.kakera, need)}/${need}　掘る力 ×${BAL.evo.mult}`;
     if (ready) sub = `あした ${fmtForecast(this.forecasts().evo)}`;
     this.text(sub, tx, y + 35, this.fitSize(sub, 11, maxT), ready ? '#c0563a' : '#8a6a4a');
     // ボタン（かけらがそろうまでは、次のかけらの深さ）
@@ -2005,7 +2007,7 @@ export class Game {
       this.text(label, bx + bw / 2, by + bh / 2 + 1, this.fitSize(label, 12, bw - 10), can ? INK : '#8a7a6a', 'center');
       this.btns.push({ x, y, w, h, fn: () => this.tryEvolve(bx + bw / 2, y + 10) });
     } else {
-      const label = `つぎ ${meters(kakeraDepth(s.kakeraGot))}`;
+      const label = noMore ? 'これで 完成' : `つぎ ${meters(kakeraDepth(s.kakeraGot))}`;
       this.text(label, bx + bw / 2, by + bh / 2 + 1, this.fitSize(label, 11, bw - 10), '#8a7a6a', 'center');
     }
     c.globalAlpha = 1;

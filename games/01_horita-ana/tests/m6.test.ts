@@ -9,6 +9,7 @@ import { NEWS, newsCtx } from '../src/data/news';
 import { POCHI_NAMES, STRATA, TOOL_NAMES } from '../src/data/strata';
 import { SAVE_VERSION, type State, drain, isDone, isResting, keepGoing, migrate, newRound, newState, predictDay, press, startDay, step, zukanCount } from '../src/logic';
 import { NORMAL_PRESS, median, runBot } from '../tools/bot';
+import { num, yen } from '../src/format';
 import { M5_LAST, M6_LAST, TARGET4, TARGET5, stats6 } from '../tools/tune_core';
 
 const seeds = [1, 2, 3];
@@ -280,5 +281,19 @@ describe('M6.1：2周目の速さ', () => {
     const t2 = median(seeds, (seed) => runBot({ press: NORMAL_PRESS, seed: seed + 10, stopAtBoss: LAST_BOSS, maxDays: 500, zukan: runs[seed - 1].final.zukan }).breakT[LAST_BOSS] ?? Infinity);
     expect(t2 / t1).toBeLessThan(0.95);
     expect(t2 / t1).toBeGreaterThan(0.5);
+  });
+});
+
+describe('M6.1：大きい数の表示', () => {
+  it('お金は どれだけ大きくなっても「e+」で出ない。澗の先は 正・載…無量大数、その先は 重ねる', () => {
+    for (let e = 0; e <= 300; e++) {
+      const t = yen(1.234 * 10 ** e);
+      expect(t).not.toMatch(/e[+-]|Infinity|NaN/);
+    }
+    expect(yen(1.56e40)).toBe('1.56正円');
+    expect(yen(1.66e41)).toBe('16.6正円');
+    expect(yen(3.6e33)).toBe('36.0溝円');
+    expect(num(1.2e72)).toBe('1.20万無量大数');
+    expect(num(Infinity)).toBe('∞');
   });
 });

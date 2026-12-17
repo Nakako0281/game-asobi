@@ -1,7 +1,17 @@
 // 数字の表示
 
 // M4：深い地層ではお金が京を超えるので、日本の数の単位を澗まで足す
+// M6.1：月に着いたあとも続けると澗（10の36乗）を超え、「1.56e+4澗」と出ていた（プレイテスト 2026-12-17「バグって見える」）
+//   日本の数の単位を、いちばん大きい 無量大数（10の68乗）まで足す。その先は「万無量大数」のように重ねる（e+ は出さない）
 const UNITS = [
+  { v: 1e68, s: '無量大数' },
+  { v: 1e64, s: '不可思議' },
+  { v: 1e60, s: '那由他' },
+  { v: 1e56, s: '阿僧祇' },
+  { v: 1e52, s: '恒河沙' },
+  { v: 1e48, s: '極' },
+  { v: 1e44, s: '載' },
+  { v: 1e40, s: '正' },
   { v: 1e36, s: '澗' },
   { v: 1e32, s: '溝' },
   { v: 1e28, s: '穣' },
@@ -19,11 +29,13 @@ export function yen(n: number): string {
 }
 
 export function num(n: number): string {
+  if (!Number.isFinite(n)) return '∞';
   n = Math.floor(n);
   for (const u of UNITS) {
     if (n >= u.v) {
       const x = n / u.v;
-      if (x >= 1e4) return x.toExponential(2) + u.s;
+      // 無量大数より大きいときは、無量大数の前に もう一度 単位をつける（例：1.2万無量大数）
+      if (x >= 1e4) return num(x) + u.s;
       return (x >= 100 ? x.toFixed(0) : x >= 10 ? x.toFixed(1) : x.toFixed(2)) + u.s;
     }
   }
