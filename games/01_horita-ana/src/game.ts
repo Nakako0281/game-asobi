@@ -2,11 +2,11 @@
 // M3：1日 = 1回の挑戦。掘る（体力が尽きるまで）→ 引き上げられる → 縁側で強化 → 次の日
 // M4：地層を7つに。画面は地層ごとの縮尺で描く（vDepth）。ポチは強いほど速く動く。回覧板は日付と進み具合で選ぶ。
 //     縁側の札は「あした 約○m」。庭の稼ぎは夜に設備から飛んでくる。光る何かは地面に埋まっている
-import { BAL, CHAPTER_BOSSES, FACILITY_IDS, type FacilityId, type UpgradeKind, UPGRADE_KINDS, bottleSecs, bottleTier, facilityDepth, stratumAt, facilityIncome, facilityTier, kakeraDepth, namedTier, pochiDps, pochiTier, stratumSpan, toolPower, toolTier } from './balance';
+import { BAL, CHAPTER_BOSSES, LAST_BOSS, FACILITY_IDS, type FacilityId, type UpgradeKind, UPGRADE_KINDS, bottleSecs, bottleTier, facilityDepth, stratumAt, facilityIncome, facilityTier, kakeraDepth, namedTier, pochiDps, pochiTier, stratumSpan, toolPower, toolTier } from './balance';
 import { Sfx } from './audio';
 import { POCHI_NAMES, RARITY_COLORS, RARITY_NAMES, STRATA, TOOL_NAMES } from './data/strata';
 import { POCHI_TIER_LINES, SATO, TIER_LINES, TOSHIKO, evoLine, evoName, kakeraName } from './data/lines';
-import { BOTTLE_NAMES, DAY, SUMMER_LAST_DAY, UPGRADE_LABEL, dateOf } from './data/day';
+import { BOTTLE_NAMES, DAY, ENDING, SUMMER_LAST_DAY, UPGRADE_LABEL, dateOf } from './data/day';
 import { NEWS, newsCtx } from './data/news';
 import { FACILITY_INFO, HOUSE_LINES } from './data/garden';
 import { SIGNS, SIGN_AT } from './data/signs';
@@ -40,8 +40,9 @@ import {
   canEvolve,
   evoCostOf,
   evolve,
+  isDone,
 } from './logic';
-import { C, drawBoss, drawBottle, drawHorita, drawPochi, drawSato, drawTool, drawToshiko } from './render/chars';
+import { C, drawBoss, drawBottle, drawHorita, drawMoonDog, drawPochi, drawSato, drawTool, drawToshiko, drawUsagi } from './render/chars';
 import { DEEP_SHORT, FACILITY_X, drawDeepFacility, drawGarden } from './render/garden';
 import { INK, Pen, paperPattern } from './render/pen';
 import { clearSave, load, loadPref, save, savePref } from './save';
@@ -178,7 +179,14 @@ export class Game {
   private lastMeter = 0;
   private flash = 0; // 道具が変わった瞬間の白い光
   private powerYesterday = 0;
-  private modal: null | 'zukan' | 'clear' = null;
+  private modal: null | 'zukan' | 'clear' | 'ending' = null;
+  /** M6：エンディングの場面（ENDING.scenes の番号）と、その場面が始まってからの時間 */
+  private endScene = 0;
+  private endT = 0;
+  /** 月に着いた：縁側に戻ったら（引き上げのかわりに）エンディング */
+  private endingPending = false;
+  /** エンディングのあとの縁側で、トシ子さんが言うこと */
+  private afterLine = '';
   private zukanPage = 0;
   /** 力つきてから縁側が出るまでの残り時間（引き上げの演出） */
   private rope = 0;
@@ -309,6 +317,8 @@ export class Game {
       this.say('toshiko', DAY.morningFirst);
       this.heroSay = { text: DAY.heroFirst, life: 5 };
       this.banners.push({ title: `${dateOf(s.day)}`, sub: '体力が つきるまで 掘る', col: '#e8a93a' });
+    } else if (isDone(s)) {
+      this.afterLine = pick(ENDING.after);
     } else if (s.phase === 'rest') {
       this.shopLine = this.lineFor(s.last);
     } else this.say('toshiko', TOSHIKO.welcomeBack);
@@ -372,11 +382,19 @@ export class Game {
     if (this.screen !== 'play') return;
     if (this.rope > 0) {
       this.rope -= dt;
-      if (this.rope <= 0 && this.clearPending != null) {
+      if (this.rope <= 0 && this.endingPending) {
+        this.endingPending = false;
+        this.openEnding();
+      } else if (this.rope <= 0 && this.clearPending != null) {
         this.clearK = this.clearPending;
         this.clearPending = null;
         this.modal = 'clear';
       }
+    }
+    if (this.modal === 'ending') {
+      // 場面は 6秒で 次へ（押すと すぐ次へ）。さいごの場面（記念写真）は止まる
+      this.endT += dt;
+      if (this.endT > 6 && this.endScene < ENDING.scenes.length - 1) this.nextScene();
     }
     if (this.night && this.inShop && !this.modal) this.night.t += dt;
     // メニューや図鑑を開いているあいだは止める
@@ -814,8 +832,16 @@ export class Game {
         this.powerYesterday = this.powerNow();
         this.lastHouse = houseStage(s);
         this.release();
-        this.sfx.lose();
         this.rope = ROPE_TIME;
+        if (isDone(s)) {
+          // 月に着いた：引き上げない。少し 立ちどまってから エンディング
+          this.sfx.win();
+          this.heroSay = { text: '……着いた', life: 2.4 };
+          this.say('toshiko', TOSHIKO.moon, true);
+          this.saveNow();
+          break;
+        }
+        this.sfx.lose();
         this.heroSay = { text: pick(DAY.done), life: 2.2 };
         this.say('toshiko', pick(DAY.rope), true);
         this.shopLine = !this.s.freeToolUsed ? DAY.freeTool : this.lineFor(e.r);
@@ -842,6 +868,11 @@ export class Game {
       case 'clear':
         this.say('toshiko', [TOSHIKO.clear, TOSHIKO.clear2, TOSHIKO.clear3][Math.max(0, CHAPTER_BOSSES.indexOf(e.k))]);
         this.clearPending = e.k;
+        break;
+      case 'moon':
+        // 月に着いた（M6）。その日は ここで おしまい。引き上げのかわりに エンディング
+        this.endingPending = true;
+        this.flash = 0.8;
         break;
     }
   }
@@ -914,6 +945,7 @@ export class Game {
       }
       if (this.modal === 'zukan') this.drawZukanModal();
       if (this.modal === 'clear') this.drawClearCard();
+      if (this.modal === 'ending') this.drawEnding();
       if (this.menu) this.drawMenu();
     }
     if (this.paper) {
@@ -952,7 +984,8 @@ export class Game {
     const lines: string[] = [];
     let cur = '';
     for (const ch of str) {
-      if (c.measureText(cur + ch).width > maxW && cur) {
+      // 句読点・閉じかっこは行の頭に来ないよう、前の行にぶら下げる
+      if (c.measureText(cur + ch).width > maxW && cur && !'、。，．」』）！？ー…'.includes(ch)) {
         lines.push(cur);
         cur = ch;
       } else cur += ch;
@@ -1007,7 +1040,8 @@ export class Game {
     this.button(W / 2 - 110, by, 220, 58, this.hasSave ? 'つづきから' : 'はじめる', () => this.startPlay(), AMBER, 22);
     if (this.hasSave) {
       this.button(W / 2 - 100, by + 76, 200, 40, this.time < this.confirmReset ? 'もう一回押すと 消えます' : 'はじめから', () => this.reset(), '#e6dccb', 14);
-      this.text(`${dateOf(this.s.day)}（${this.s.day}日目）　最高 ${meters(this.s.best)}`, W / 2, by - 22, 14, '#fff8e8', 'center', 'rgba(40,24,14,0.6)');
+      const head = isDone(this.s) ? `${this.s.day}日目に 月に着いた` : `${dateOf(this.s.day)}（${this.s.day}日目）　最高 ${meters(this.s.best)}`;
+      this.text(head, W / 2, by - 22, 14, '#fff8e8', 'center', 'rgba(40,24,14,0.6)');
     }
     this.text('音が出ます', W / 2, H - 24, 12, '#f4e6d0', 'center');
   }
@@ -1082,10 +1116,13 @@ export class Game {
       const step = 0.8;
       const d0 = Math.ceil((vNow + (y0 - L.heroY) / PPM) / step);
       const d1 = Math.floor((vNow + (y1 - L.heroY) / PPM) / step);
-      for (let i = d0; i <= d1; i++) {
+      // 宇宙（M6）には 地層のすじがない
+      for (let i = d0; i <= d1 && STRATA[k].decor !== 'space'; i++) {
         const y = yOfV(i * step);
         p.poly([0, y, 130, y + 3 * Math.sin(i), 260, y - 2, W, y + 2 * Math.cos(i)], { stroke: STRATA[k].line, lw: 1.4, amp: 1.6 }, false);
       }
+      // 宇宙（M6）：月が 画面の下から のぞいていて、近づくほど 大きくなる（ゴールが見える：ゴール勾配）。星より手前、埋まっているものより奥
+      if (STRATA[k].decor === 'space') this.drawMoonAhead(y0, y1);
       // 埋まっているもの
       const dd0 = Math.floor((vNow + (y0 - L.heroY) / PPM) / 1.1);
       const dd1 = Math.ceil((vNow + (y1 - L.heroY) / PPM) / 1.1);
@@ -1270,17 +1307,21 @@ export class Game {
       c.save();
       c.translate(L.heroX - 58, L.heroY);
       c.scale(-1, 1);
-      drawPochi(p, 0, 0, { t: this.time, digging: s.phase === 'dig' || s.phase === 'boss', tier: pochiTier(s.pochiLv), speed: pochiPace(s.pochiLv), over: pochiOver(s.pochiLv) });
+      drawPochi(p, 0, 0, { t: this.time, digging: s.phase === 'dig' || s.phase === 'boss', tier: pochiTier(s.pochiLv), speed: pochiPace(s.pochiLv), over: pochiOver(s.pochiLv), space: s.depth >= BAL.strata[LAST_BOSS].top });
       c.restore();
     }
-    if (s.phase === 'rest') {
+    const inSpace = s.depth >= BAL.strata[LAST_BOSS].top;
+    if (s.phase === 'rest' && isDone(s)) {
+      // 月に着いた（M6）：引き上げない。立ったまま
+      drawHorita(p, L.heroX, L.heroY, { tier: toolLook(toolTier(s.toolLv)), swing: 0, t: this.time, squash: 0, evo: s.evo, space: true });
+    } else if (s.phase === 'rest') {
       // 力つきた：トシ子さんがロープで引き上げる（縁側が出るまで）
       const t = ROPE_TIME - Math.max(0, this.rope);
       const ropeEnd = Math.min(L.heroY - 70, L.sceneY + t * 400);
       const lift = Math.max(0, t - 0.9) * 260;
       p.line(L.heroX + 4, L.sceneY - 10, L.heroX + 4, Math.min(ropeEnd, L.heroY - 70 - lift), { stroke: '#d8b98a', lw: 3 });
-      drawHorita(p, L.heroX, L.heroY - lift, { tier: toolLook(toolTier(s.toolLv)), swing: 0, t: this.time, squash: lift > 0 ? 0 : 0.8, evo: s.evo });
-    } else drawHorita(p, L.heroX, L.heroY, { tier: toolLook(toolTier(s.toolLv)), swing: this.swing, t: this.time, squash: this.squash, evo: s.evo });
+      drawHorita(p, L.heroX, L.heroY - lift, { tier: toolLook(toolTier(s.toolLv)), swing: 0, t: this.time, squash: lift > 0 ? 0 : 0.8, evo: s.evo, space: inSpace });
+    } else drawHorita(p, L.heroX, L.heroY, { tier: toolLook(toolTier(s.toolLv)), swing: this.swing, t: this.time, squash: this.squash, evo: s.evo, space: inSpace });
 
     // 土ぼこり
     for (const q of this.particles) {
@@ -1423,6 +1464,23 @@ export class Game {
         else {
           p.ellipse(x, y, 10, 2.5, { fill: '#f4f4f4', lw: 1.2 });
           p.line(x - 2, y, x + 3, y - 6, { lw: 1.2 });
+        }
+        break;
+      case 'space':
+        // 宇宙（M6）：星・人工衛星・遠くの惑星
+        if (v < 0.6) {
+          const tw = 0.5 + 0.5 * Math.sin(this.time * 3 + x);
+          this.ctx.globalAlpha = 0.5 + 0.5 * tw;
+          p.line(x - 4, y, x + 4, y, { stroke: '#fff3b0', lw: 1.6, amp: 0.2 });
+          p.line(x, y - 4, x, y + 4, { stroke: '#fff3b0', lw: 1.6, amp: 0.2 });
+          this.ctx.globalAlpha = 1;
+        } else if (v < 0.85) {
+          p.rect(x - 4, y - 4, 8, 8, { fill: '#e8c860', lw: 1.4 }, 1);
+          p.rect(x - 15, y - 2.5, 10, 5, { fill: '#4f86c6', lw: 1.2 });
+          p.rect(x + 5, y - 2.5, 10, 5, { fill: '#4f86c6', lw: 1.2 });
+        } else {
+          p.circle(x, y, 6, { fill: '#d98a5a', lw: 1.4 });
+          p.ellipse(x, y, 11, 3, { stroke: '#e8c890', lw: 1.4 }, -0.3);
         }
         break;
       case 'town':
@@ -1614,7 +1672,10 @@ export class Game {
     // お金と深さ
     this.text(yen(s.money), 14, 46, 26, INK);
     const boosting = this.pointerDown;
-    this.text(`毎秒 ${smallMeters(digSpeed(s, boosting))} 掘ってる${boosting ? '！' : ''}`, 14, 72, 13, boosting ? '#c0563a' : '#7a4a2a');
+    // 浅い地層を 強い道具で掘ると、桁が あふれるほど速い（月まで 毎秒で 着く速さより上は 言葉で言う）
+    const spd = digSpeed(s, boosting);
+    const spdLabel = spd > 1e9 ? 'すごい速さで 掘ってる' : `毎秒 ${smallMeters(spd)} 掘ってる`;
+    this.text(`${spdLabel}${boosting ? '！' : ''}`, 14, 72, 13, boosting ? '#c0563a' : '#7a4a2a');
     this.text('深さ', 230, 42, 12, '#8a6a4a', 'right');
     this.text(meters(s.depth), 376, 44 - this.depthPulse * 3, 24 + this.depthPulse * 4, this.depthPulse > 0.5 ? '#c0563a' : INK, 'right');
     // 地層の進み（ゴール勾配：次の区切りまでを常に見せる）
@@ -1623,7 +1684,8 @@ export class Game {
     if (isFinite(st.bottom)) {
       const fr = (s.depth - st.top) / (st.bottom - st.top);
       const rest = st.bottom - s.depth;
-      this.text(rest > 0 ? `${name}　岩盤まで ${smallMeters(rest)}` : `${name}　岩盤！`, 376, 66, 12, '#6a5444', 'right');
+      const label = s.stratum === LAST_BOSS ? (rest > 0 ? `月まで あと ${smallMeters(rest)}` : '月に 着いた！') : rest > 0 ? `${name}　岩盤まで ${smallMeters(rest)}` : `${name}　岩盤！`;
+      this.text(label, 376, 66, s.stratum === LAST_BOSS ? 13 : 12, s.stratum === LAST_BOSS ? '#3f4f86' : '#6a5444', 'right');
       p.rect(150, 77, 226, 10, { fill: '#e6dccb', lw: 1.8 }, 5);
       if (fr > 0) p.rect(150, 77, 226 * fr, 10, { fill: STRATA[s.stratum].color, lw: 1.8 }, 5);
     } else {
@@ -1690,6 +1752,7 @@ export class Game {
   // ---- 縁側（その日の結果と、強化）
   // 上半分は夕方の庭（育った家と設備がいつも見える）。下は「穴の強化」3枚と「庭の設備」
   private drawShop() {
+    if (isDone(this.s)) return this.drawEpilogue();
     const s = this.s;
     const p = this.pen;
     const c = this.ctx;
@@ -2140,6 +2203,376 @@ export class Game {
     }
   }
 
+  // ---- M6：月（宇宙の背景）とエンディング
+
+  /** 月の絵。(cx, cy) 中心、半径 r。クレーターつき。うさぎの影は 大きいときだけ */
+  private drawMoonDisk(cx: number, cy: number, r: number) {
+    const p = this.pen;
+    const c = this.ctx;
+    const g = c.createRadialGradient(cx, cy, r * 0.8, cx, cy, r * 1.35);
+    g.addColorStop(0, 'rgba(255,248,210,0.35)');
+    g.addColorStop(1, 'rgba(255,248,210,0)');
+    c.fillStyle = g;
+    c.beginPath();
+    c.arc(cx, cy, r * 1.35, 0, Math.PI * 2);
+    c.fill();
+    p.circle(cx, cy, r, { fill: '#f3ecd2', stroke: '#d8cfae', lw: Math.max(1.5, r * 0.02) });
+    const cr = [
+      [-0.35, -0.3, 0.16],
+      [0.3, -0.12, 0.11],
+      [0.05, 0.35, 0.2],
+      [-0.45, 0.25, 0.08],
+      [0.5, 0.4, 0.07],
+    ];
+    for (const [dx, dy, rr] of cr) p.ellipse(cx + dx * r, cy + dy * r, rr * r, rr * r * 0.85, { fill: '#e2d9b8', stroke: 'none' });
+  }
+
+  /** 宇宙の地層の背景に、月（画面の下から のぞく）。地層の中で進むほど大きい（近いほど 速く大きくなる） */
+  private drawMoonAhead(y0: number, y1: number) {
+    const s = this.s;
+    const L = this.L;
+    const c = this.ctx;
+    const sp = BAL.strata[LAST_BOSS];
+    const f = Math.max(0, Math.min(1, (s.depth - sp.top) / (sp.bottom - sp.top)));
+    const r = Math.min(320, 22 / (1 - 0.92 * f));
+    c.save();
+    c.beginPath();
+    c.rect(0, y0, W, y1 - y0);
+    c.clip();
+    this.drawMoonDisk(199, L.sceneB + r * 0.3, r);
+    c.restore();
+  }
+
+  /** 地球（エンディング・縁側の夜空）。日本のところに 小さな穴 */
+  private drawEarthSmall(cx: number, cy: number, r: number) {
+    const p = this.pen;
+    p.circle(cx, cy, r, { fill: '#6fa8dc', lw: 2.4 });
+    p.poly([cx - r * 0.6, cy - r * 0.7, cx - r * 0.15, cy - r * 0.9, cx + r * 0.2, cy - r * 0.6, cx - r * 0.1, cy - r * 0.3, cx - r * 0.55, cy - r * 0.4], { fill: '#7cb36a', lw: 1.6 });
+    p.poly([cx + r * 0.3, cy + r * 0.1, cx + r * 0.7, cy + r * 0.05, cx + r * 0.75, cy + r * 0.5, cx + r * 0.4, cy + r * 0.75, cx + r * 0.25, cy + r * 0.45], { fill: '#7cb36a', lw: 1.6 });
+    p.circle(cx - r * 0.2, cy + r * 0.3, r * 0.12, { fill: '#ffffff', stroke: 'none' });
+    p.dot(cx + r * 0.05, cy + r * 0.92, 2.2, '#3a2a1e');
+  }
+
+  private openEnding() {
+    this.modal = 'ending';
+    this.endScene = 0;
+    this.endT = 0;
+    this.sfx.ending();
+  }
+
+  private nextScene() {
+    const last = ENDING.scenes.length - 1;
+    if (this.endScene >= last) return;
+    this.endScene++;
+    this.endT = 0;
+    if (this.endScene === last) this.sfx.shutter();
+    else if (this.endScene === 3) {
+      this.sfx.item(3);
+      this.sfx.sparkle();
+    } else this.sfx.blip();
+  }
+
+  private closeEnding() {
+    this.modal = null;
+    this.afterLine = pick(ENDING.after);
+  }
+
+  /** 夜空の星（決まった位置。少しまたたく） */
+  private stars(n: number, h: number, seed = 0) {
+    const c = this.ctx;
+    const p = this.pen;
+    for (let i = 0; i < n; i++) {
+      const tw = 0.5 + 0.5 * Math.sin(this.time * 2 + i * 1.7);
+      c.globalAlpha = 0.35 + 0.65 * tw;
+      p.circle(hash(i + seed) * W, hash(i + seed + 50) * h, 0.6 + hash(i + seed + 9) * 1.6, { fill: '#fff8e0', stroke: 'none' });
+    }
+    c.globalAlpha = 1;
+  }
+
+  /**
+   * エンディング（M6）。月に着く → うさぎ → 月の犬 → ポチに友だち → 糸電話 → 記念写真
+   * 押すと次の場面へ（6秒で 勝手に進む）。さいごは まとめと「おしまい」
+   */
+  private drawEnding() {
+    const c = this.ctx;
+    const p = this.pen;
+    const H = this.H;
+    const s = this.s;
+    const n = this.endScene;
+    const t = this.endT;
+    const last = n === ENDING.scenes.length - 1;
+    const sc = ENDING.scenes[n];
+    this.btns.push({ x: 0, y: 0, w: W, h: H, fn: () => (this.endT > 0.5 ? this.nextScene() : undefined) });
+    // 宇宙と地球
+    c.fillStyle = '#10172f';
+    c.fillRect(0, 0, W, H);
+    this.stars(80, H * 0.62);
+    const ex = 300;
+    const ey = H * 0.17;
+    this.drawEarthSmall(ex, ey, 38);
+    const gy = H * (last ? 0.5 : 0.66);
+    // 月の地面
+    p.rect(-10, gy, W + 20, H - gy + 10, { fill: '#cfcbc0', lw: 3 });
+    for (const [x, y, r] of [
+      [40, 30, 22],
+      [250, 70, 30],
+      [340, 22, 14],
+      [140, 110, 18],
+      [70, 150, 26],
+      [320, 160, 20],
+    ])
+      if (gy + y < H) p.ellipse(x, gy + y, r, r * 0.35, { fill: '#b9b4a6', lw: 1.6 });
+    // 穴（地球から ここまで）
+    const hx = 112;
+    p.ellipse(hx, gy + 4, 30, 8, { fill: '#2a2520', lw: 2.5 });
+    // 堀田さん：はじめの場面は 穴から出てくる
+    const rise = n === 0 ? Math.max(0, 1 - t / 1.1) * 90 : 0;
+    const big = (x: number, y: number, k: number, fn: () => void) => {
+      c.save();
+      c.translate(x, y);
+      c.scale(k, k);
+      fn();
+      c.restore();
+    };
+    c.save();
+    c.beginPath();
+    c.rect(0, 0, W, gy + 5);
+    c.clip();
+    big(last ? 96 : hx, gy + rise, 1.3, () => drawHorita(p, 0, 0, { tier: toolLook(toolTier(s.toolLv)), swing: 0, t: this.time, squash: 0, evo: s.evo, space: true }));
+    c.restore();
+    // ポチと月の犬
+    const pochiRise = n === 0 ? Math.max(0, 1 - Math.max(0, t - 0.9) / 0.9) * 60 : 0;
+    let px = 62;
+    let dx = 260;
+    let pFace = 1;
+    let dFace = 1;
+    let pHop = 0;
+    let dHop = 0;
+    let wag = 0.2;
+    if (n === 2) dx = 262 - Math.min(1, t / 1.2) * 36;
+    if (n >= 3 && !last) {
+      // 仲良くなる：近づいて、においをかいで、ぐるぐる走る（ハートが出る）
+      const a = Math.min(1, t / 1.2);
+      px = 62 + a * 96;
+      dx = 226 - a * 30;
+      wag = 1;
+      if (n === 3 && t > 1.8) {
+        const ang = (t - 1.8) * 3.2;
+        px = 178 + Math.cos(ang) * 34;
+        dx = 178 + Math.cos(ang + Math.PI) * 34;
+        pFace = Math.sin(ang) > 0 ? -1 : 1;
+        dFace = -pFace;
+        pHop = Math.abs(Math.sin(ang * 2)) * 6;
+        dHop = Math.abs(Math.cos(ang * 2)) * 6;
+      }
+      if (n === 4) {
+        px = 158;
+        dx = 196;
+      }
+    }
+    if (last) {
+      px = 150;
+      dx = 196;
+      wag = 1;
+    }
+    c.save();
+    c.beginPath();
+    c.rect(0, 0, W, gy + 5);
+    c.clip();
+    big(px, gy + pochiRise - pHop, 1.3, () => {
+      c.scale(-pFace, 1);
+      drawPochi(p, 0, 0, { t: this.time, digging: false, tier: pochiTier(s.pochiLv), space: true });
+    });
+    c.restore();
+    if (n >= 2) big(dx, gy - dHop, 1.3, () => {
+      c.scale(dFace, 1);
+      drawMoonDog(p, 0, 0, { t: this.time, wag });
+    });
+    if (n >= 3 && !last) {
+      // ハート
+      for (let i = 0; i < 5; i++) {
+        const ph = (this.time * 0.5 + i * 0.2) % 1;
+        const hx2 = (px + dx) / 2 + Math.sin(i * 2.1 + ph * 6) * 18;
+        const hy2 = gy - 40 - ph * 90;
+        c.globalAlpha = 1 - ph;
+        this.heart(hx2, hy2, 6 + i % 2 * 2);
+      }
+      c.globalAlpha = 1;
+    }
+    // 月のうさぎ（もちつき）：場面1で 手を止めて こっちを見る
+    const pounding = n === 0 || (n === 1 && t < 1.0) || n >= 3;
+    const pound = pounding ? 0.5 + 0.5 * Math.sin(this.time * 7) : 0;
+    big(last ? 296 : 300, gy, 1.2, () => drawUsagi(p, 0, 0, { t: this.time, pound, look: n === 1 || n === 2 || last ? 1 : 0 }));
+    // 糸電話（場面4）：地球の 日本のところから、堀田さんの 耳まで
+    if (n === 4) {
+      const a = Math.min(1, t / 1.2);
+      const tx = hx + 4;
+      const ty = gy - 80;
+      const sx = ex + 2;
+      const sy = ey + 36;
+      p.line(sx, sy, sx + (tx - sx) * a, sy + (ty - sy) * a, { stroke: '#fff8e8', lw: 1.6, amp: 0.4 });
+      if (a >= 1) {
+        p.poly([tx - 2, ty - 8, tx + 12, ty - 10, tx + 10, ty + 6, tx, ty + 6], { fill: '#f4f1e8', lw: 1.8 });
+        // トシ子さん（地球の となりに 小さな窓）
+        p.circle(ex - 66, ey + 6, 26, { fill: '#d7f1fb', lw: 2.4 });
+        c.save();
+        c.beginPath();
+        c.arc(ex - 66, ey + 6, 24, 0, Math.PI * 2);
+        c.clip();
+        drawToshiko(p, ex - 66, ey + 12, { t: this.time, talking: true });
+        c.restore();
+      }
+    }
+    // せりふ
+    if (sc.hero && t > 1.0) this.drawBubble(16, gy - 172, 130, sc.hero, 14, (last ? 96 : hx) + 6, gy - 104);
+    if (sc.who && t > (n === 4 ? 1.4 : 0.5)) {
+      if (n === 4) this.drawBubble(40, ey + 44, 220, sc.who, 14, ex - 66, ey + 30);
+      else if (n === 2) this.drawBubble(206, gy - 132, 70, sc.who, 15, dx - 14, gy - 40);
+      else this.drawBubble(230, gy - 156, 120, sc.who, 14, 318, gy - 96);
+    }
+    // 見出し（字幕）
+    if (!last) {
+      const shown = sc.caption.slice(0, Math.floor(t * 14));
+      p.rect(18, H * 0.04, W - 36, 44, { fill: 'rgba(251,243,224,0.94)', lw: 2.4 }, 12);
+      this.text(shown, W / 2, H * 0.04 + 23, this.fitSize(sc.caption, 18, W - 60), INK, 'center');
+      this.text(`${n + 1} / ${ENDING.scenes.length - 1}　押すと 次へ`, W - 22, H - 16, 11, '#8a8576', 'right');
+      return;
+    }
+    // ---- さいご：記念写真とまとめ
+    const flash = Math.max(0, 1 - t / 0.5);
+    p.rect(10, 10, W - 20, gy + 20, { stroke: '#fffaf0', lw: 6 }, 4);
+    this.text('おしまい', W / 2, H * 0.07, 34, '#fff8e8', 'center', 'rgba(16,23,47,0.9)');
+    const rows = this.recordRows();
+    const ty = gy + 40;
+    p.rect(20, ty - 10, W - 40, rows.length * 28 + 20, { fill: 'rgba(251,243,224,0.95)', lw: 2.4 }, 12);
+    rows.forEach(([k, v], i) => {
+      this.text(k, 36, ty + 14 + i * 28, 13, '#6a5444');
+      this.text(v, W - 36, ty + 14 + i * 28, this.fitSize(v, 15, 200), INK, 'right');
+    });
+    const by = Math.min(H - 64, ty + rows.length * 28 + 26);
+    this.button(28, by, 140, 46, 'Xで 見せる', () => this.share(), '#e6dccb', 15);
+    this.button(180, by, W - 208, 46, 'とじる', () => this.closeEnding(), AMBER, 18);
+    if (flash > 0) {
+      c.fillStyle = `rgba(255,255,255,${flash})`;
+      c.fillRect(0, 0, W, H);
+    }
+  }
+
+  private heart(x: number, y: number, r: number) {
+    const p = this.pen;
+    p.circle(x - r * 0.5, y, r * 0.6, { fill: '#f08aa0', stroke: 'none' });
+    p.circle(x + r * 0.5, y, r * 0.6, { fill: '#f08aa0', stroke: 'none' });
+    p.poly([x - r * 1.05, y + r * 0.15, x, y + r * 1.2, x + r * 1.05, y + r * 0.15], { fill: '#f08aa0', stroke: 'none' });
+  }
+
+  /**
+   * エンディングのあとの縁側（M6）。掘るのは おしまい。夜の庭から、月と 穴がつながっているのが見える
+   * 図鑑・もう一度エンディング・Xで見せる・はじめから（自分で押したときだけ）
+   */
+  /** 月に着いたときの記録（エンディングの写真の下と、おしまいの画面で使う） */
+  private recordRows(): [string, string][] {
+    const s = this.s;
+    const z = zukanCount(s.zukan);
+    const hrs = Math.floor(s.t / 3600);
+    const mins = Math.floor((s.t % 3600) / 60);
+    return [
+      ['かかった日数', `${s.day}日（${dateOf(s.day)}）`],
+      ['掘った深さ', meters(BAL.strata[LAST_BOSS].bottom)],
+      ['掘っていた時間', hrs > 0 ? `${hrs}時間${mins}分` : `${mins}分`],
+      ['図鑑', `${z.found} / ${z.total} 種類`],
+      ['いまの堀田さん', evoName(s.evo)],
+    ];
+  }
+
+  private drawEpilogue() {
+    const s = this.s;
+    const p = this.pen;
+    const c = this.ctx;
+    const H = this.H;
+    c.fillStyle = PAPER;
+    c.fillRect(0, 0, W, H);
+    this.btns.push({ x: 0, y: 0, w: W, h: H, fn: () => {} });
+    const vh = Math.round(Math.max(220, Math.min(300, H * 0.38)));
+    c.save();
+    c.beginPath();
+    c.rect(0, 0, W, vh);
+    c.clip();
+    const sky = c.createLinearGradient(0, 0, 0, vh);
+    sky.addColorStop(0, '#18224a');
+    sky.addColorStop(1, '#3d4f86');
+    c.fillStyle = sky;
+    c.fillRect(0, 0, W, vh);
+    this.stars(50, vh * 0.7, 300);
+    const gy = vh - 18;
+    // 月と、そこまで のびる 糸（穴は 月まで つながっている）
+    this.drawMoonDisk(318, 58, 34);
+    c.setLineDash([3, 5]);
+    p.line(206, gy - 4, 300, 84, { stroke: 'rgba(255,248,232,0.7)', lw: 1.4, amp: 0.2 });
+    c.setLineDash([]);
+    c.fillStyle = STRATA[0].color;
+    c.fillRect(-10, gy, W + 20, 40);
+    p.rect(-10, gy - 6, W + 20, 10, { fill: '#5f9a52', lw: 2.2 }, 4);
+    const sc = Math.min(1, (vh - 30) / 170);
+    const hs = Math.min(1, (vh - 30) / (houseStage(s) >= 5 ? 410 : houseStage(s) >= 2 ? 262 : 170)) / sc;
+    c.save();
+    c.translate(0, gy);
+    c.scale(sc, sc);
+    c.translate(0, -gy);
+    drawGarden(p, gy, { house: houseStage(s), garden: s.garden, t: this.time, houseScale: hs });
+    c.restore();
+    p.ellipse(206, gy + 2, 26, 6, { fill: '#2a2520', lw: 2 });
+    drawHorita(p, 160, gy, { tier: toolLook(toolTier(s.toolLv)), swing: 0, t: this.time, squash: 0, evo: s.evo });
+    // ポチと、遊びに来た月の犬（穴を通って）
+    c.save();
+    c.translate(244, gy);
+    c.scale(-1, 1);
+    drawPochi(p, 0, 0, { t: this.time, digging: false, tier: pochiTier(s.pochiLv) });
+    c.restore();
+    drawMoonDog(p, 286, gy, { t: this.time, wag: 1 });
+    // 夜なので 少し暗く
+    c.fillStyle = 'rgba(20,28,60,0.18)';
+    c.fillRect(0, 0, W, vh);
+    c.restore();
+    p.line(0, vh, W, vh, { lw: 3 });
+    this.text(`${dateOf(s.day)}の夜`, 14, 18, 14, '#fff8e8', 'left', 'rgba(16,23,47,0.6)');
+    // トシ子さん
+    if (this.afterLine) {
+      const lines = this.wrap(this.afterLine, 13, 200).slice(0, 2);
+      const bw = Math.max(...lines.map((l) => this.measure(l, 13))) + 20;
+      p.rect(96, 36, bw, lines.length * 17 + 10, { fill: '#fffaf0', lw: 2 }, 9);
+      p.poly([98, 48, 86, 56, 98, 58], { fill: '#fffaf0', lw: 2 });
+      lines.forEach((ln, i) => this.text(ln, 106, 36 + 5 + 17 * i + 9, 13));
+      drawToshiko(p, 60, 62, { t: this.time, talking: false });
+    }
+    let y = vh + 44;
+    this.text('おしまい', W / 2, y, 34, INK, 'center');
+    y += 34;
+    this.text(`${s.day}日目に、月に 着いた`, W / 2, y, 15, '#6a5444', 'center');
+    y += 22;
+    this.text('穴は もう 埋められない（月に つながっているので）', W / 2, y, 11, '#8a7a6a', 'center');
+    y += 24;
+    const z = zukanCount(s.zukan);
+    const bw = (W - 32 - 10) / 2;
+    this.button(16, y, bw, 48, 'もう一度 見る', () => this.openEnding(), AMBER, 16);
+    this.button(26 + bw, y, bw, 48, `図鑑 ${z.found}/${z.total}`, () => ((this.zukanPage = 99), (this.modal = 'zukan')), '#e6dccb', 14);
+    y += 58;
+    this.button(16, y, bw, 44, 'Xで 見せる', () => this.share(), '#e6dccb', 14);
+    const confirming = this.time < this.confirmReset;
+    this.button(26 + bw, y, bw, 44, confirming ? 'もう一回押すと 消えます' : 'はじめから', () => this.reset(), confirming ? '#f08a6a' : '#e6dccb', confirming ? 11 : 14);
+    y += 54;
+    this.text('「はじめから」は、押したときだけ（勝手には 消えません）', W / 2, y, 10, '#8a7a6a', 'center');
+    // 記録（画面に余白があるときだけ）
+    const rows = this.recordRows();
+    y += 22;
+    if (y + rows.length * 26 + 24 < H) {
+      p.rect(20, y, W - 40, rows.length * 26 + 18, { fill: '#fbf3e0', lw: 2 }, 12);
+      rows.forEach(([k, v], i) => {
+        this.text(k, 36, y + 22 + i * 26, 13, '#6a5444');
+        this.text(v, W - 36, y + 22 + i * 26, this.fitSize(v, 14, 200), INK, 'right');
+      });
+    }
+  }
+
   // ---- 区切りの岩盤を割ったとき（3枚目・6枚目・10枚目）
   private drawClearCard() {
     const s = this.s;
@@ -2179,7 +2612,9 @@ export class Game {
     const hosted = /^https?:$/.test(location.protocol) && !/claude|anthropic|usercontent|localhost/.test(location.hostname);
     const url = hosted ? `\n${location.origin}${location.pathname}` : '';
     const ch = DAY.chapters[Math.max(0, CHAPTER_BOSSES.indexOf(this.clearK))];
-    const text = `堀田さんは ${s.day}日かけて、${ch.share}。理由は言わない。\n最高 ${meters(s.best)}・図鑑 ${z.found}/${z.total}\n#堀田さんちの穴${url}`;
+    // M6：月に着いたあとは、月の記録
+    const what = isDone(s) ? ENDING.share : ch.share;
+    const text = `堀田さんは ${s.day}日かけて、${what}。理由は言わない。\n最高 ${meters(s.best)}・図鑑 ${z.found}/${z.total}\n#堀田さんちの穴${url}`;
     const nav = navigator as Navigator & { share?: (d: { text: string }) => Promise<void> };
     if (nav.share) nav.share({ text }).catch(() => {});
     else window.open('https://x.com/intent/post?text=' + encodeURIComponent(text), '_blank');
@@ -2206,7 +2641,9 @@ export class Game {
     this.text(`${z.found} / ${z.total} 種類　地層ごとに そろえると 土代が上がる`, W / 2, top + 50, 11, '#6a5444', 'center');
     // M5：地層が11になって1枚に入らないので、入るぶんずつ ページに分ける（まだ行っていない地層は ページに出さない）
     const hOf = (k: number) => 28 + Math.ceil(STRATA[k].items.length / 2) * 17 + 8;
-    const shown = Math.max(1, Math.min(STRATA.length, stratumAt(s.best) + 1));
+    // 月に着いたら（最高記録が さいごの地層の底）、全部の地層
+    const kb = stratumAt(s.best);
+    const shown = kb < 0 ? STRATA.length : Math.max(1, Math.min(STRATA.length, kb + 1));
     const pages: number[][] = [[]];
     let acc = 0;
     for (let k = 0; k < shown; k++) {

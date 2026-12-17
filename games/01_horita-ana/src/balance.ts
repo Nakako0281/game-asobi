@@ -26,16 +26,12 @@ export const BAL = {
     m0: 100,
     // 4〜6番目（縄文・恐竜・地底湖）は tools/tune_m4.ts が探した値（M4.1：進化で掘る力が3日に1回 2倍になるぶん、硬い）。G は F^0.386（M3 と同じ「硬さと土代の関係」）
     // 7〜10番目（地底人の町・マントル温泉・地球の核・地球の裏側）は tools/tune_m5.ts が探した値（M5）。岩盤の耐久は1枚ずつ合わせてから探した
-    F: [28, 3.7, 6.5, 16.3, 60, 12.1, 23.4, 6.37, 20.3, 10.6],
-    G: [3.619, 1.657, 2.06, 2.937, 4.857, 2.618, 3.377, 2.044, 3.197, 2.487],
-    J: [3.75, 2.86, 12.1, 3.6, 8.5, 8.5, 6.52, 7.12, 23.2, 4.8],
-    K: [1.04, 49, 35, 23, 73, 73, 31.1, 102, 218, 48.2],
-    // 底なしの最後の地層（M5 から 空）：endlessSpan m 掘るあいだに、硬さが gEnd 倍・土代が qEnd 倍
-    //   空の endlessSpan（6,371km）を「地層1つ＋段差」ぶんと考える（M5 の地層の F×J は 25〜240、G×K は 170〜280）
-    //   M3 の値（2.22・1.49）のままだと、貫通したあと1日に数億m 掘れて、かけらを数百個 拾い、毎日進化して止まらなかった
-    //   土代を硬さより少し速く伸ばす（同じだと、だんだん止まる）。Bot：貫通のあと30日、毎日 記録更新、進化は3〜5日に1回
-    gEnd: 100,
-    qEnd: 250,
+    // 11〜12番目（空・宇宙）は tools/tune_m6.ts が探した値（M6）。10番目の J・K（空に入るときの段差）も M6 で探し直した
+    //   M5 までは 空が底なしで、gEnd・qEnd（6,371km で硬さ100倍・土代250倍）で伸ばしていた
+    F: [28, 3.7, 6.5, 16.3, 60, 12.1, 23.4, 6.37, 20.3, 10.6, 2.558, 2.874],
+    G: [3.619, 1.657, 2.06, 2.937, 4.857, 2.618, 3.377, 2.044, 3.197, 2.487, 1.4366, 1.5034],
+    J: [3.75, 2.86, 12.1, 3.6, 8.5, 8.5, 6.52, 7.12, 23.2, 13.75, 10.74],
+    K: [1.04, 49, 35, 23, 73, 73, 31.1, 102, 218, 11.63, 108],
   },
 
   // 地層の深さ。bottom に着くと岩盤ボス。bossMeters は「下端の硬さで何m ぶん」の耐久か
@@ -55,8 +51,11 @@ export const BAL = {
     { top: 10000, bottom: 100000, h0: 0, h1: 0, m0: 0, m1: 0, bossMeters: 11900 },
     { top: 100000, bottom: 6371000, h0: 0, h1: 0, m0: 0, m1: 0, bossMeters: 1.22e6 },
     { top: 6371000, bottom: 12742000, h0: 0, h1: 0, m0: 0, m1: 0, bossMeters: 1.2e6 },
-    // 空（ブラジル側）：貫通したあとも 掘りつづける（底なし。空を掘る）
-    { top: 12742000, bottom: Infinity, h0: 0, h1: 0, m0: 0, m1: 0, bossMeters: 0 },
+    // M6：空（ブラジル側）に底を置く。ブラジル上空100km（大気と宇宙の さかい目）に岩盤（かみなり様）
+    //   M5 では 空が底なしで、終わりの合図がなかった（プレイテスト 2026-12-17「終わりがわかりづらくて 空を掘りつづけちゃう」）
+    { top: 12742000, bottom: 12842000, h0: 0, h1: 0, m0: 0, m1: 0, bossMeters: 3.219e6 },
+    // 宇宙：月まで（地球と月の あいだ 約37.6万km。本物に合わせる）。さいごの岩盤は 月の地面。割ると エンディングで、掘るのは おしまい
+    { top: 12842000, bottom: 389034000, h0: 0, h1: 0, m0: 0, m1: 0, bossMeters: 8.368e7 },
   ] as Stratum[],
 
   // 掘り方。堀田さんは放っておいても掘る（autoSwing 回/秒）。画面を押している間は「ふんばり」で boostSwing 回/秒
@@ -67,10 +66,11 @@ export const BAL = {
   // 力 = power0 × Lv × tierMult^(Lv÷10 の切り捨て)。10Lv ごとに道具が変わって力が tierMult 倍（マイルストーン倍率）
   // nameAt：名前のある道具が始まる段（toolTier）。M4 までは段ごとに名前が変わり、名前がつきると「金のスコップ 改N」だった
   //   M5 の道具（おたま・地球用ドリル・なにか）は、その地層に着くころの段に置く（足した名前が、セーブを読んだ瞬間に全部 出てしまわないように）
-  tool: { cost0: 28, costR: 1.127, power0: 1, tierEvery: 10, tierMult: 2.35, nameAt: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 34, 41, 48] },
+  //   M6：雲かき（51）は 空に出るころ、宇宙用スコップ（55）は 宇宙の なかほど（Bot：空に出るころ 50〜51段、宇宙に入るころ 52〜53段）
+  tool: { cost0: 28, costR: 1.127, power0: 1, tierEvery: 10, tierMult: 2.35, nameAt: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 34, 41, 48, 51, 55] },
 
   // ポチ（いっしょに掘る）。押さなくても効く強化軸。最高記録が unlockDepth を越えると縁側で買えるようになる
-  pochi: { unlockDepth: 20, cost0: 37000, costR: 1.49, dps0: 1.28, tierEvery: 10, tierMult: 2.35, nameAt: [0, 1, 2, 3, 4, 5, 6, 7, 8, 10, 12] },
+  pochi: { unlockDepth: 20, cost0: 37000, costR: 1.49, dps0: 1.28, tierEvery: 10, tierMult: 2.35, nameAt: [0, 1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 13, 15] },
 
   // 庭の設備（M3）：決まった深さに「大物」が埋まっていて、掘り当てると庭に設備を建てられる。毎晩お金が入る（先行投資）
   //   穴の強化（道具・体力・ポチ）＝ 今すぐ深く / 庭の設備 ＝ あとから稼ぐ。この2つで迷う
@@ -92,6 +92,9 @@ export const BAL = {
       { id: 'manju', depth: 12000, deep: true }, // マントル温泉：源泉 → 温泉まんじゅう工場
       { id: 'geo', depth: 1000000, deep: true }, // 地球の核：地下1000km（オーナーの例）の熱いところ → 堀田電力。割って2日目くらい
       { id: 'brazil', depth: 6500000, deep: true }, // 地球の裏側：コーヒー豆 → 堀田商事 ブラジル支店
+      // M6：空と宇宙にも1つずつ（割った直後に出来事を置く：M5.1 と同じ考え）
+      { id: 'balloon', depth: 12745000, deep: true }, // 空：上空3km の 上昇気流 → 堀田遊覧気球
+      { id: 'eisei', depth: 48528000, deep: true }, // 宇宙：静止軌道（地上 35,786km。本物） → 堀田衛星放送
     ] as { id: FacilityId; depth: number; deep?: boolean }[],
     /**
      * deep な設備の「画面1m」にかける倍率。1 = 最初の4つと同じ「その深さの1m（画面の1m）ぶんの土代」
@@ -120,8 +123,8 @@ export const BAL = {
   //   M5.1：前半の3個を 0.12/0.27/0.42 → 0.06/0.13/0.25 に。地層の中の進み方は指数なので（入口は遅く、岩盤の前で一気に進む）、
   //     0.42 は「岩盤を割る2日前」だった。深い設備と出土品の底で地層の前半が速くなると、進化が2日続いて そのあと5〜6日なかった（Bot）
   //     地層の前半（割った次の日〜3日目）に寄せると、進化は3日に1回にそろう（M4・M5 とも）
-  evo: { fromStratum: 3, perStratum: 6, need: 3, mult: 2, priceMeters: 25, at: [0.06, 0.13, 0.25, 1, 1, 1], endlessPer: 2 },
-  //   endlessPer … 空（底なし）では、endlessSpan m に2個（地層ごとの6個だと、空では毎日進化してしまった）
+  //   M6：さいごの地層（宇宙）には、岩盤の中のかけらは ない（割ったら おしまいなので）。前半の3個だけ
+  evo: { fromStratum: 3, perStratum: 6, need: 3, mult: 2, priceMeters: 25, at: [0.06, 0.13, 0.25, 1, 1, 1] },
 
   // 岩盤ボス。制限時間はない（その日の体力がそのまま制限時間）。割るまでのあいだ体力は減る
   // introTime のあいだ（「なにか かたいものに当たった！」）は体力が減らない
@@ -130,7 +133,7 @@ export const BAL = {
 
   // 出土品（ランダム報酬）。「掘った距離」で出る → 速く掘れるほどザクザク出る
   // M0 の反省：時間で出していたので、強くなっても出る数が増えなかった
-  // spacing: 次の出土品までの距離（地層の長さに対する割合。最後の地層は endlessSpan m として計算）
+  // spacing: 次の出土品までの距離（地層の長さに対する割合）
   // M4：passed … 岩盤を割って通りすぎた地層では、出土品の間隔が passed 倍（町内会が埋め戻すのは同じ土で、中の物はもう佐藤さんに売った）
   //   M3 では毎朝 上の地層を高速で掘りぬけるたびに出土品が大量に出て、1分に111個（1つ1つがうれしくない：docs/lessons.md）
   //   価値は間隔に比例するので、稼ぎの合計は変わらない。新しい物は、いま掘っている地層（いちばん下）に集まる
@@ -150,8 +153,6 @@ export const BAL = {
     //   第1章（M3 で好評だった約30分）は1日が短く、この問題がないので変えない
     floor: { from: 3, secs: 4 },
     ahead: 10,
-    // M5：底なしの地層は空（12742km〜）になったので、地球の半径ぶん。M4 の地底人の町（7000m）は長さのある地層になった
-    endlessSpan: 6371000,
     jitter: 0.25,
     rarities: [
       { weight: 70, value: 0.6 }, // ふつう
@@ -184,9 +185,9 @@ export const BAL = {
 
 export type UpgradeKind = 'tool' | 'bottle' | 'pochi';
 export const UPGRADE_KINDS: UpgradeKind[] = ['tool', 'bottle', 'pochi'];
-export type FacilityId = 'well' | 'onsen' | 'oil' | 'museum' | 'dino' | 'water' | 'inn' | 'manju' | 'geo' | 'brazil';
+export type FacilityId = 'well' | 'onsen' | 'oil' | 'museum' | 'dino' | 'water' | 'inn' | 'manju' | 'geo' | 'brazil' | 'balloon' | 'eisei';
 /** 浅い順（掘り当てる順） */
-export const FACILITY_IDS: FacilityId[] = ['well', 'onsen', 'oil', 'museum', 'dino', 'water', 'inn', 'manju', 'geo', 'brazil'];
+export const FACILITY_IDS: FacilityId[] = ['well', 'onsen', 'oil', 'museum', 'dino', 'water', 'inn', 'manju', 'geo', 'brazil', 'balloon', 'eisei'];
 /** どの設備も Lv0 の庭 */
 export function emptyGarden(): Record<FacilityId, number> {
   return Object.fromEntries(FACILITY_IDS.map((id) => [id, 0])) as Record<FacilityId, number>;
@@ -196,8 +197,10 @@ export function emptyGarden(): Record<FacilityId, number> {
 export const STRATA_COUNT = BAL.strata.length;
 /** 区切りの岩盤：これを はじめて割ると、ひと区切りの画面（共有できる）。M3 のクリア（3枚目）と、M4 の6枚目、M5 の10枚目（地球の裏側に貫通） */
 export const CHAPTER_BOSSES = [2, 5, 9];
-/** 岩盤がある地層の数（最後の地層は底なし） */
-export const BOSS_COUNT = BAL.strata.filter((st) => isFinite(st.bottom)).length;
+/** 岩盤の数（M6：どの地層にも岩盤がある。さいごの岩盤＝月の地面） */
+export const BOSS_COUNT = BAL.strata.length;
+/** さいごの岩盤（月の地面）の地層。割ると エンディングで、掘るのは おしまい（M6） */
+export const LAST_BOSS = BAL.strata.length - 1;
 
 export interface Stratum {
   top: number;
@@ -212,7 +215,6 @@ export interface Stratum {
 /** 地層 k の、1m あたりの硬さと土代の伸び率（対数） */
 function growth(k: number): { lnG: number; lnQ: number } {
   const st = BAL.strata[k];
-  if (!isFinite(st.bottom)) return { lnG: Math.log(BAL.curve.gEnd) / BAL.items.endlessSpan, lnQ: Math.log(BAL.curve.qEnd) / BAL.items.endlessSpan };
   const span = st.bottom - st.top;
   return { lnG: Math.log(st.h1 / st.h0) / span, lnQ: Math.log(st.m1 / st.m0) / span };
 }
@@ -257,12 +259,10 @@ export function buildStrata(p: { h0: number; m0: number; F: number[]; G: number[
     const st = BAL.strata[k];
     st.h0 = h;
     st.m0 = m;
-    if (isFinite(st.bottom)) {
-      st.h1 = h * p.F[k];
-      st.m1 = m * p.G[k];
-      h = st.h1 * p.J[k];
-      m = st.m1 * p.K[k];
-    }
+    st.h1 = h * p.F[k];
+    st.m1 = m * p.G[k];
+    h = st.h1 * (p.J[k] ?? 1);
+    m = st.m1 * (p.K[k] ?? 1);
   }
 }
 
@@ -354,10 +354,10 @@ export function bossHp(k: number): number {
   return hardness(s.bottom, k) * s.bossMeters;
 }
 
-/** 地層 k の長さ（底なしの地層は endlessSpan として数える） */
+/** 地層 k の長さ */
 export function stratumSpan(k: number): number {
   const st = BAL.strata[k];
-  return isFinite(st.bottom) ? st.bottom - st.top : BAL.items.endlessSpan;
+  return st.bottom - st.top;
 }
 
 /** 地層 k の出土品の平均間隔（m）。passed = 岩盤を割って通りすぎた地層 */
@@ -372,7 +372,7 @@ export function evoMult(evo: number): number {
   return Math.pow(BAL.evo.mult, evo);
 }
 
-/** i 番目（0から）の光るかけらが埋まっている深さ。地層 fromStratum から、地層ごとに perStratum 個（底なしの地層は endlessSpan m ごと） */
+/** i 番目（0から）の光るかけらが埋まっている深さ。地層 fromStratum から、地層ごとに perStratum 個。もう ないときは Infinity */
 export function kakeraDepth(i: number): number {
   const e = BAL.evo;
   let k = e.fromStratum;
@@ -381,10 +381,10 @@ export function kakeraDepth(i: number): number {
     k++;
   }
   const st = BAL.strata[k];
-  // 底なしの地層（空）：endlessSpan m に endlessPer 個、等しい間隔
-  if (!isFinite(st.bottom)) return st.top + (stratumSpan(k) / e.endlessPer) * (i + 0.5);
-  // 1 は「岩盤の中」：岩盤を割って、ほんの少し下に出たときに拾う
   const f = e.at[i];
+  // さいごの地層（月）は 岩盤の中に かけらがない（割ったら おしまい）
+  if (f == null || (f >= 1 && k >= LAST_BOSS)) return Infinity;
+  // 1 は「岩盤の中」：岩盤を割って、ほんの少し下に出たときに拾う
   return f >= 1 ? st.bottom + stratumSpan(k + 1) * 1e-9 * (i + 1) : st.top + stratumSpan(k) * f;
 }
 
@@ -401,6 +401,7 @@ export function kakeraStratum(i: number): number {
 
 /** 進化の値段（最高記録の深さの土代 priceMeters m ぶん） */
 export function evoPrice(best: number): number {
-  const k = Math.max(0, stratumAt(best));
+  const at = stratumAt(best);
+  const k = at < 0 ? BAL.strata.length - 1 : at;
   return moneyPerMeter(best, k) * BAL.evo.priceMeters;
 }

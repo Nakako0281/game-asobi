@@ -150,6 +150,24 @@ export class Sfx {
     [392, 370, 349, 330].forEach((f, i) => this.tone(f, 0.3, 'triangle', 0.12, i * 0.22));
   }
 
+  /** M6：エンディングの小さな曲（オルゴールのような三角波。5音音階で、作った短いもの） */
+  ending() {
+    const notes = [523, 587, 659, 784, 659, 587, 523, 440, 523, 587, 659, 587, 523];
+    const lens = [1, 1, 1, 2, 1, 1, 2, 2, 1, 1, 1, 1, 3];
+    let t = 0;
+    notes.forEach((f, i) => {
+      this.tone(f, 0.28 * lens[i] + 0.15, 'triangle', 0.09, t);
+      this.tone(f / 2, 0.28 * lens[i] + 0.1, 'sine', 0.05, t);
+      t += 0.26 * lens[i];
+    });
+  }
+
+  /** M6：カメラ（記念写真）の音 */
+  shutter() {
+    this.burst(3000, 6, 0.04, 0.2);
+    this.tone(1800, 0.04, 'square', 0.05, 0.06);
+  }
+
   blip() {
     this.tone(1200 + Math.random() * 200, 0.03, 'square', 0.025);
   }
