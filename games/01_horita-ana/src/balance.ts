@@ -181,6 +181,15 @@ export const BAL = {
 
   // 図鑑：1つの地層の出土品が全部そろうと、土代がずっと ×setBonus（そろった地層の数だけ重なる）
   zukan: { setBonus: 1.25 },
+
+  // M6.1：月の設備（月に着いて「このまま 続ける」を選んだあとの、お金の使い道）
+  //   プレイテスト 2026-12-17「お金が これ以上 増えないし、バグって見える」：月のあとは 道具を強くしても 月に着く時間が少し縮むだけ（44秒 → 17秒）で、
+  //   お金の使い道がなかった。底なしの空で稼いだ人は 手もちが1日の稼ぎの100万倍になり、表示も動かなかった
+  //   6つ × 4段 = 24回。値段は 安い順に「段 × 6 ＋ 何番目か」で1段ずつ costR 倍（どれも1段目を建ててから2段目。景色が早く にぎやかになる）
+  //   毎晩の稼ぎは 値段 ÷ payback（0.5 = 1晩で 値段の2倍 入る）。建てるほど稼ぎが増えて 次が建つ（成長の くり返し）
+  //   Bot：月に着いた人が 月の設備を先に建てると 約25日、手もちが 1.56正円（オーナー）だと 約11日で そろう。
+  //   いちばん高い段は 約1載円（10の44乗）。お金の上限（10の308乗）には とどかない
+  moon: { maxLv: 4, cost0: 2e34, costR: 2.64, payback: 0.5 },
 };
 
 export type UpgradeKind = 'tool' | 'bottle' | 'pochi';
@@ -327,6 +336,30 @@ export function facilityTier(lv: number): number {
 export function facilityIncome(id: FacilityId, lv: number): number {
   const g = BAL.garden;
   return lv <= 0 ? 0 : facilityBase(id) * g.yieldMeters * lv * Math.pow(g.tierMult, facilityTier(lv));
+}
+
+// ---- M6.1：月の設備
+
+export type MoonId = 'inugoya' | 'mochi' | 'yu' | 'miharashi' | 'denwa' | 'bessou';
+/** 月の設備（この順に 少しずつ高い） */
+export const MOON_IDS: MoonId[] = ['inugoya', 'mochi', 'yu', 'miharashi', 'denwa', 'bessou'];
+
+export function emptyMoon(): Record<MoonId, number> {
+  return { inugoya: 0, mochi: 0, yu: 0, miharashi: 0, denwa: 0, bessou: 0 };
+}
+
+/** 月の設備 id を Lv → Lv+1 にする値段 */
+export function moonCost(id: MoonId, lv: number): number {
+  const m = BAL.moon;
+  if (lv >= m.maxLv) return Infinity;
+  return m.cost0 * Math.pow(m.costR, lv * MOON_IDS.length + MOON_IDS.indexOf(id));
+}
+
+/** 月の設備 id（Lv）から 毎晩 入るお金（建てた段の値段の合計 ÷ payback） */
+export function moonIncome(id: MoonId, lv: number): number {
+  let v = 0;
+  for (let l = 0; l < Math.min(lv, BAL.moon.maxLv); l++) v += moonCost(id, l) / BAL.moon.payback;
+  return v;
 }
 
 /** 設備 id を Lv → Lv+1 にする値段 */

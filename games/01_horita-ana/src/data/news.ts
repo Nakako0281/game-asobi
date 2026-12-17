@@ -6,7 +6,7 @@
 //   - 「時事」は、ゲームの中の世界の出来事だけにする（現実のニュースは書かない：すぐ古くなり、作り話の本当のニュースになる）。
 //     日付は「遊んだ日数」で進むので、現実の日付で急かすことはない（あと何日、は ゲームの中の夏休みの話）
 // トーン：真顔のシュール。規模だけが異常なのに、町はふつうに暮らしている
-import { FACILITY_IDS, type FacilityId } from '../balance';
+import { FACILITY_IDS, type FacilityId, type MoonId } from '../balance';
 import { SUMMER_LAST_DAY, monthDay } from './day';
 
 /** 記事を選ぶときに見る、その日の様子 */
@@ -28,6 +28,8 @@ export interface NewsCtx {
   zukanTotal: number;
   /** 堀田さんの進化の回数（M4.1） */
   evo?: number;
+  /** M6.1：月の設備の段 */
+  moon?: Partial<Record<MoonId, number>>;
 }
 
 export interface News {
@@ -46,6 +48,7 @@ const always = () => true;
 const between = (m0: number, d0: number, m1: number, d1: number) => (c: NewsCtx) => c.m * 100 + c.d >= m0 * 100 + d0 && c.m * 100 + c.d <= m1 * 100 + d1;
 const has = (id: FacilityId) => (c: NewsCtx) => c.found.includes(id);
 const built = (id: FacilityId, lv = 1) => (c: NewsCtx) => c.garden[id] >= lv;
+const onMoon = (id: MoonId, lv = 1) => (c: NewsCtx) => (c.moon?.[id] ?? 0) >= lv;
 
 // {depth} いまの深さ / {best} 最高記録 / {stratum} いまの地層 / {pochi} ポチの速さ / {left} 夏休みあと何日 / {zukan} 図鑑の種類
 export const NEWS: News[] = [
@@ -268,4 +271,18 @@ export const NEWS: News[] = [
   { text: '佐藤さん、トラックを 買いかえ（2台目）', when: (c) => c.best >= 100 },
   { text: '佐藤さん、土の 置き場に こまる。町内会は 静観', when: (c) => c.best >= 1000 },
   { text: '本日の ポチ：元気', when: (c) => c.pochiLv > 0 },
+
+  // ---- M6.1：月の設備（建てた段で 話が進む）
+  { text: '月の犬小屋に 表札。「ポチ（別荘）」', when: onMoon('inugoya'), w: 2 },
+  { text: '月の犬御殿、地球からも 見えると 天文台', when: onMoon('inugoya', 3) },
+  { text: 'うさぎのもち屋 開店。行列は 月面で 最長', when: onMoon('mochi'), w: 2 },
+  { text: '堀田もち、町内会の 敬老会で 配布へ', when: onMoon('mochi', 3) },
+  { text: 'クレーターの湯、のぼせた人 ゼロ。重力が 弱いため', when: onMoon('yu'), w: 2 },
+  { text: '月の健康ランド、マントル温泉と 相互割引', when: onMoon('yu', 3) },
+  { text: '地球見ベンチ 設置。「うちの屋根が 見えた」と堀田さん', when: onMoon('miharashi'), w: 2 },
+  { text: '地球見タワー、晴れた日は トシ子さんの洗濯物まで 見える', when: onMoon('miharashi', 4) },
+  { text: '糸電話ボックス 開通。通話料 10円、往復 2.6秒', when: onMoon('denwa'), w: 2 },
+  { text: '糸の光回線、町内会の回覧板が 月まで 回るように', when: onMoon('denwa', 4) },
+  { text: '月の縁側 完成。座布団は 3枚', when: onMoon('bessou'), w: 2 },
+  { text: '月の堀田町、町内会長に うさぎさんが 就任', when: onMoon('bessou', 4), w: 3 },
 ];

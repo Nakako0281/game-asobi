@@ -2,13 +2,15 @@
 // 11枚目（空：かみなり様）と12枚目（宇宙：月の地面）の岩盤、月に着いたら おしまい、M5.1 のセーブの引きつぎ
 // M6.1：月のあと「このまま 続ける」「はじめから（2周目）」
 import { describe, expect, it } from 'vitest';
-import { BAL, BOSS_COUNT, LAST_BOSS, emptyGarden, kakeraDepth, kakeraStratum } from '../src/balance';
+import { BAL, BOSS_COUNT, LAST_BOSS, MOON_IDS, emptyGarden, kakeraDepth, kakeraStratum, moonCost } from '../src/balance';
 import { ENDING } from '../src/data/day';
 import { KAKERA_NAMES } from '../src/data/lines';
 import { NEWS, newsCtx } from '../src/data/news';
 import { POCHI_NAMES, STRATA, TOOL_NAMES } from '../src/data/strata';
-import { SAVE_VERSION, type State, drain, isDone, isResting, keepGoing, migrate, newRound, newState, predictDay, press, startDay, step, zukanCount } from '../src/logic';
+import { SAVE_VERSION, type State, buildMoon, canBuildMoon, drain, isDone, isMoonTown, isResting, keepGoing, migrate, moonCostOf, moonIncomeOf, newRound, newState, predictDay, press, startDay, step, zukanCount } from '../src/logic';
+import { MOON_INFO } from '../src/data/moon';
 import { NORMAL_PRESS, median, runBot } from '../tools/bot';
+import { num, yen } from '../src/format';
 import { M5_LAST, M6_LAST, TARGET4, TARGET5, stats6 } from '../tools/tune_core';
 
 const seeds = [1, 2, 3];
@@ -280,5 +282,93 @@ describe('M6.1：2周目の速さ', () => {
     const t2 = median(seeds, (seed) => runBot({ press: NORMAL_PRESS, seed: seed + 10, stopAtBoss: LAST_BOSS, maxDays: 500, zukan: runs[seed - 1].final.zukan }).breakT[LAST_BOSS] ?? Infinity);
     expect(t2 / t1).toBeLessThan(0.95);
     expect(t2 / t1).toBeGreaterThan(0.5);
+  });
+});
+
+describe('M6.1：大きい数の表示', () => {
+  it('お金は どれだけ大きくなっても「e+」で出ない。澗の先は 正・載…無量大数、その先は 重ねる', () => {
+    for (let e = 0; e <= 300; e++) {
+      const t = yen(1.234 * 10 ** e);
+      expect(t).not.toMatch(/e[+-]|Infinity|NaN/);
+    }
+    expect(yen(1.56e40)).toBe('1.56正円');
+    expect(yen(1.66e41)).toBe('16.6正円');
+    expect(yen(3.6e33)).toBe('36.0溝円');
+    expect(num(1.2e72)).toBe('1.20万無量大数');
+    expect(num(Infinity)).toBe('∞');
+  });
+});
+
+describe('M6.1：月の設備', () => {
+  const arrived = (i = 0) => JSON.parse(JSON.stringify(runs[i].final)) as State;
+
+  /** 月の設備を 安い順に 建てながら 続ける。そろうまでの日数と、町ができた合図の回数 */
+  const buildUp = (s: State, maxDays = 80) => {
+    keepGoing(s);
+    let town = 0;
+    for (let d = 1; d <= maxDays; d++) {
+      drain(s);
+      startDay(s);
+      press(s, true);
+      for (let i = 0; i < 40000 && s.phase !== 'rest'; i++) step(s, 0.05);
+      for (;;) {
+        const id = MOON_IDS.filter((m) => s.moonLv[m] < BAL.moon.maxLv).sort((a, b) => moonCostOf(s, a) - moonCostOf(s, b))[0];
+        if (!id || !buildMoon(s, id)) break;
+      }
+      town += drain(s).filter((e) => e.t === 'moonTown').length;
+      if (isMoonTown(s)) return { days: d, town };
+    }
+    return { days: Infinity, town };
+  };
+
+  it('6つ × 4段。値段は 2溝円から、いちばん高くても 1載円くらい（お金の上限には とどかない）。名前は段の数だけある', () => {
+    expect(MOON_IDS.length).toBe(6);
+    const all = MOON_IDS.flatMap((id) => [0, 1, 2, 3].map((l) => moonCost(id, l)));
+    expect(Math.min(...all)).toBe(2e34);
+    expect(Math.max(...all)).toBeLessThan(2e44);
+    expect(moonCost('inugoya', BAL.moon.maxLv)).toBe(Infinity);
+    for (const id of MOON_IDS) expect(MOON_INFO[id].names.length).toBe(BAL.moon.maxLv);
+  });
+
+  it('月に着く前、おしまいの画面（まだ選んでいない）では 建てられない。続けると 建てられ、毎晩 お金が入る', () => {
+    const s = arrived();
+    s.money = 1e40;
+    expect(canBuildMoon(s, 'inugoya')).toBe(false);
+    keepGoing(s);
+    expect(buildMoon(s, 'inugoya')).toBe(true);
+    expect(moonIncomeOf(s)).toBeGreaterThan(0);
+    const before = s.money;
+    drain(s);
+    startDay(s);
+    for (let i = 0; i < 40000 && s.phase !== 'rest'; i++) step(s, 0.05);
+    expect(s.last!.moon).toBe(moonIncomeOf(s));
+    expect(s.money).toBeGreaterThan(before);
+    const young = newState(2);
+    young.money = 1e40;
+    expect(canBuildMoon(young, 'inugoya')).toBe(false);
+  });
+
+  it('安い順に建てると、ふつうに月に着いた人は 35日以内、手もちが 1.56正円の人は 15日以内に そろう。町ができた合図は1回', () => {
+    const a = buildUp(arrived(0));
+    expect(a.days).toBeLessThanOrEqual(35);
+    expect(a.town).toBe(1);
+    const rich = arrived(1);
+    rich.money = 1.56e40;
+    const b = buildUp(rich);
+    expect(b.days).toBeLessThanOrEqual(15);
+    expect(Number.isFinite(rich.money)).toBe(true);
+  });
+
+  it('M6.1（v10）のセーブは 月の設備 0 から。はじめから（2周目）でも 月の設備は のこる', () => {
+    const old = JSON.parse(JSON.stringify(runs[2].final)) as Record<string, unknown>;
+    delete old.moonLv;
+    old.v = 10;
+    old.going = true;
+    const s = migrate(old)!;
+    expect(s.v).toBe(SAVE_VERSION);
+    for (const id of MOON_IDS) expect(s.moonLv[id]).toBe(0);
+    s.money = 1e40;
+    buildMoon(s, 'mochi');
+    expect(newRound(s).moonLv.mochi).toBe(1);
   });
 });

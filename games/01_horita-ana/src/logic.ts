@@ -37,6 +37,11 @@ import {
   evoPrice,
   kakeraDepth,
   kakeraStratum,
+  MOON_IDS,
+  type MoonId,
+  emptyMoon,
+  moonCost,
+  moonIncome,
 } from './balance';
 import { STRATA } from './data/strata';
 
@@ -62,6 +67,7 @@ export interface DayResult {
   broke: number[]; // その日に割った岩盤
   secs: number; // その日、掘っていた時間
   garden: number; // その夜、庭の設備から入ったお金
+  moon?: number; // M6.1：その夜、月の設備から入ったお金
   /** その日に岩盤を割った時刻と、はじめて割った日の時刻（強くなった実感：「はじめて 58秒 → 今日 3秒」） */
   laps: { k: number; now: number; first: number }[];
   /** その日に振った回数（あしたの予想に、その人の押し方を使う） */
@@ -100,6 +106,8 @@ export type GameEvent =
   | { t: 'clear'; k: number } // 区切りの岩盤（CHAPTER_BOSSES）を はじめて割った
   | { t: 'moon' } // さいごの岩盤（月の地面）を その周で はじめて割った。エンディング（M6）
   | { t: 'moonAgain' } // 月に着いたあと 続けていて、また月に着いた。その日は ここまで（M6.1）
+  | { t: 'moonBuild'; id: MoonId; lv: number } // 月の設備を建てた・大きくした（M6.1）
+  | { t: 'moonTown' } // 月の設備が ぜんぶ いちばん上の段になった（月に 町が できた）
   | { t: 'kakera'; n: number; k: number } // 光るかけらを見つけた（n = 手もちの数、k = 地層）
   | { t: 'evo'; evo: number }; // 堀田さんが進化した
 
@@ -132,6 +140,7 @@ export interface State {
   going: boolean; // M6.1：月に着いたあと「このまま 続ける」を選んだ（いつもの1日にもどる）
   moons: number; // M6.1：月に着いた回数（周ごとに1回。「はじめから」でも のこる）
   goal: { day: number; t: number } | null; // M6.1：この周で月に着いた日と、そのときの掘っていた時間（続けても 記録は かわらない）
+  moonLv: Record<MoonId, number>; // M6.1：月の設備の段（月に建っているので「はじめから」でも のこる）
 
   // ---- その日だけのもの
   phase: Phase;
@@ -170,7 +179,7 @@ export interface State {
   events: GameEvent[];
 }
 
-export const SAVE_VERSION = 10;
+export const SAVE_VERSION = 11;
 
 export function newState(seed = 12345): State {
   const s: State = {
@@ -200,6 +209,7 @@ export function newState(seed = 12345): State {
     going: false,
     moons: 0,
     goal: null,
+    moonLv: emptyMoon(),
     phase: 'rest',
     phaseTimer: 0,
     depth: 0,
@@ -241,12 +251,13 @@ export function newState(seed = 12345): State {
 /** 古いセーブを今の形にする。M3（v4）はそのまま引き継ぐ。M1・M2 は図鑑だけ（遊び方が変わったので、強化は最初から）。読めなければ null */
 export function migrate(raw: Record<string, unknown>): State | null {
   if (raw.v === SAVE_VERSION) return raw as unknown as State;
-  if (raw.v === 9) return fromM6(raw as unknown as State);
-  if (raw.v === 8) return fromM6(fromM51(raw as unknown as State));
-  if (raw.v === 7) return fromM6(fromM51(fromM5(raw as unknown as State)));
-  if (raw.v === 6) return fromM6(fromM51(fromM5(fromM41(raw as unknown as State))));
-  if (raw.v === 5) return fromM6(fromM51(fromM5(fromM41(fromM4(raw as unknown as State)))));
-  if (raw.v === 4) return fromM6(fromM51(fromM5(fromM41(fromM4(fromM3(raw as unknown as State))))));
+  if (raw.v === 10) return fromM61(raw as unknown as State);
+  if (raw.v === 9) return fromM61(fromM6(raw as unknown as State));
+  if (raw.v === 8) return fromM61(fromM6(fromM51(raw as unknown as State)));
+  if (raw.v === 7) return fromM61(fromM6(fromM51(fromM5(raw as unknown as State))));
+  if (raw.v === 6) return fromM61(fromM6(fromM51(fromM5(fromM41(raw as unknown as State)))));
+  if (raw.v === 5) return fromM61(fromM6(fromM51(fromM5(fromM41(fromM4(raw as unknown as State))))));
+  if (raw.v === 4) return fromM61(fromM6(fromM51(fromM5(fromM41(fromM4(fromM3(raw as unknown as State)))))));
   let zukan: Record<string, number> | undefined;
   if (raw.v === 3) zukan = (raw.meta as { zukan?: Record<string, number> } | undefined)?.zukan;
   else if (raw.v === 2) zukan = raw.found as Record<string, number> | undefined;
@@ -506,6 +517,13 @@ function fromM6(s: State): State {
   return s;
 }
 
+/** M6.1（v10）→ 月の設備：まだ何も建っていない */
+function fromM61(s: State): State {
+  s.v = SAVE_VERSION;
+  s.moonLv = { ...emptyMoon(), ...(s.moonLv ?? {}) };
+  return s;
+}
+
 /** 月に着いた（さいごの岩盤を割った）。この周の ゴール（M6） */
 export function isDone(s: State): boolean {
   return s.broken >= BOSS_COUNT;
@@ -528,6 +546,7 @@ export function newRound(s: State): State {
   const n = newState(s.seed);
   n.zukan = { ...s.zukan };
   n.moons = s.moons;
+  n.moonLv = { ...s.moonLv };
   dirtySoil(n);
   return n;
 }
@@ -670,6 +689,13 @@ function endDay(s: State) {
     s.money += night;
     s.totalEarned += night;
   }
+  // M6.1：月の設備からも（月に着いている周だけ）
+  const moonNight = moonIncomeOf(s);
+  if (moonNight > 0) {
+    r.moon = moonNight;
+    s.money += moonNight;
+    s.totalEarned += moonNight;
+  }
   if (r.newBest) {
     s.best = s.depth;
     s.bestBossFrac = bossFrac;
@@ -782,6 +808,36 @@ export function buy(s: State, kind: UpgradeKind): boolean {
   emit(s, { t: 'buy', kind, lv, free });
   const after = tierOf(kind, lv);
   if (after > before) emit(s, { t: 'tier', kind, tier: after });
+  return true;
+}
+
+// ---- 月の設備（M6.1）
+
+/** 月の設備から 毎晩 入るお金（月に着いている周だけ） */
+export function moonIncomeOf(s: State): number {
+  if (!isDone(s)) return 0;
+  return MOON_IDS.reduce((a, id) => a + moonIncome(id, s.moonLv[id]), 0);
+}
+
+export function moonCostOf(s: State, id: MoonId): number {
+  return moonCost(id, s.moonLv[id]);
+}
+
+/** 月の設備を建てられるか：月に着いて 続けていて（縁側で）、お金がある */
+export function canBuildMoon(s: State, id: MoonId): boolean {
+  return isDone(s) && s.going && s.phase === 'rest' && s.money >= moonCostOf(s, id);
+}
+
+export function isMoonTown(s: State): boolean {
+  return MOON_IDS.every((id) => s.moonLv[id] >= BAL.moon.maxLv);
+}
+
+export function buildMoon(s: State, id: MoonId): boolean {
+  if (!canBuildMoon(s, id)) return false;
+  s.money -= moonCostOf(s, id);
+  s.moonLv[id]++;
+  emit(s, { t: 'moonBuild', id, lv: s.moonLv[id] });
+  if (isMoonTown(s)) emit(s, { t: 'moonTown' });
   return true;
 }
 
